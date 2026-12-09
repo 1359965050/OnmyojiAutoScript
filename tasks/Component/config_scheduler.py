@@ -1,9 +1,10 @@
 # This Python file uses the following encoding: utf-8
 # @author runhey
 # github https://github.com/runhey
-from pydantic import Field
+from datetime import time
+from pydantic import Field, field_validator
 
-from tasks.Component.config_base import ConfigBase, TimeDelta, DateTime, Time
+from tasks.Component.config_base import ConfigBase, TimeDelta, DateTime, Time, dynamic_hide
 
 class Scheduler(ConfigBase):
     enable: bool = Field(default=False, description='enable_help')
@@ -15,6 +16,17 @@ class Scheduler(ConfigBase):
     server_update: Time = Field(default=Time(hour=9, minute=0, second=0), description='server_update_help')
     delay_date: int = Field(default=1, description='delay_date_help', ge=1, le=31)
     float_time: Time = Field(default=Time(hour=0, minute=0, second=0), description='float_time_help')
+
+
+class NoServerUpdateScheduler(Scheduler):
+    """隐藏并禁用强制服务执行时间的调度器（由任务自带固定时间窗口接管）。"""
+
+    no_server_update_hide_fields = dynamic_hide('server_update')
+
+    @field_validator('server_update', mode='after')
+    @classmethod
+    def validate_server_update(cls, v):
+        return time(hour=9, minute=0, second=0)
 
 
 if __name__ == "__main__":
