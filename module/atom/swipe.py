@@ -7,7 +7,7 @@ import random
 from math import dist
 
 from module.base.decorator import cached_property
-from module.atom.cBezier import BezierTrajectory
+from module.base.cBezier import BezierTrajectory
 from module.base.utils.utils import random_normal_distribution_int
 from module.logger import logger
 

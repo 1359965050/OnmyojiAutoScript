@@ -145,45 +145,7 @@ class ConfigManager:
         return f'{prefix}.{key}' if prefix else key
 
     @staticmethod
-    def _collect_unknown_field_errors(data: Any, model_type: type[BaseModel], prefix: str = '') -> list[dict[str, str]]:
-        if not isinstance(data, dict):
-            return []
-
-        errors = []
-        fields = model_type.model_fields
-        for key, value in data.items():
-            field_path = ConfigManager._join_field_path(prefix, str(key))
-            if key == 'config_name' and model_type is ConfigModel:
-                continue
-            if key not in fields:
-                dynamic_field = ConfigManager._dynamic_list_item_model(str(key), fields)
-                if dynamic_field is None:
-                    errors.append(
-                        ConfigManager._format_field_error(
-                            field_path,
-                            'Extra inputs are not permitted',
-                            'extra_forbidden',
-                        )
-                    )
-                    continue
-                _, item_model = dynamic_field
-                errors.extend(ConfigManager._collect_unknown_field_errors(value, item_model, field_path))
-                continue
-
-            annotation = fields[key].annotation
-            if ConfigManager._is_model_type(annotation):
-                errors.extend(ConfigManager._collect_unknown_field_errors(value, annotation, field_path))
-                continue
-            item_model = ConfigManager._list_item_model(annotation)
-            if item_model is not None and isinstance(value, list):
-                for index, item in enumerate(value):
-                    errors.extend(
-                        ConfigManager._collect_unknown_field_errors(item, item_model, f'{field_path}.{index}')
-                    )
-        return errors
-
-    @staticmethod
-    def _collect_dynamic_field_validation_errors(
+    def _collect_model_errors(
         data: Any,
         model_type: type[BaseModel],
         prefix: str = '',
@@ -194,10 +156,24 @@ class ConfigManager:
         errors = []
         fields = model_type.model_fields
         for key, value in data.items():
-            field_path = ConfigManager._join_field_path(prefix, str(key))
-            dynamic_field = ConfigManager._dynamic_list_item_model(str(key), fields)
-            if dynamic_field is not None:
+            key_str = str(key)
+            field_path = ConfigManager._join_field_path(prefix, key_str)
+            if key == 'config_name' and model_type is ConfigModel:
+                continue
+
+            if key not in fields:
+                dynamic_field = ConfigManager._dynamic_list_item_model(key_str, fields)
+                if dynamic_field is None:
+                    errors.append(
+                        ConfigManager._format_field_error(
+                            field_path,
+                            'Extra inputs are not permitted',
+                            'extra_forbidden',
+                        )
+                    )
+                    continue
                 _, item_model = dynamic_field
+                errors.extend(ConfigManager._collect_model_errors(value, item_model, field_path))
                 try:
                     item_model(**value)
                 except ValidationError as e:
@@ -208,24 +184,19 @@ class ConfigManager:
                     errors.append(ConfigManager._format_field_error(field_path, str(e), 'model_type'))
                 continue
 
-            if key not in fields:
-                continue
             annotation = fields[key].annotation
             if ConfigManager._is_model_type(annotation):
-                errors.extend(ConfigManager._collect_dynamic_field_validation_errors(value, annotation, field_path))
+                errors.extend(ConfigManager._collect_model_errors(value, annotation, field_path))
                 continue
             item_model = ConfigManager._list_item_model(annotation)
             if item_model is not None and isinstance(value, list):
                 for index, item in enumerate(value):
-                    errors.extend(
-                        ConfigManager._collect_dynamic_field_validation_errors(item, item_model, f'{field_path}.{index}')
-                    )
+                    errors.extend(ConfigManager._collect_model_errors(item, item_model, f'{field_path}.{index}'))
         return errors
 
     @staticmethod
     def _validate_config_model(name: str, data: dict[str, Any]) -> None:
-        fields = ConfigManager._collect_unknown_field_errors(data, ConfigModel)
-        fields.extend(ConfigManager._collect_dynamic_field_validation_errors(data, ConfigModel))
+        fields = ConfigManager._collect_model_errors(data, ConfigModel)
         model_data = copy.deepcopy(data)
         model_data.pop('config_name', None)
         try:

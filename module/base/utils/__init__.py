@@ -1,4 +1,4 @@
 
 from .utils import *
-from .grids import *
+from module.map.map_grids import *
 # from .points import *
