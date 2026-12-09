@@ -309,13 +309,88 @@ class BaseActivity(GeneralBattle, RightActivity, SwitchSoul, UsedTicketsCount, B
         self.exit_shikigami_records()
         self._switch_souled_map[climb_type] = True
 
+    def _detect_matched_lock_pair(
+        self,
+        candidate_pairs: Sequence[tuple[Optional[RuleImage], Optional[RuleImage]]],
+    ) -> tuple[RuleImage, RuleImage, str] | None:
+        """在当前画面上依次检测候选 (lock_rule, unlock_rule) 资产对。"""
+        for lock_rule, unlock_rule in candidate_pairs:
+            if not lock_rule or not unlock_rule:
+                continue
+            locked = self.appear(lock_rule)
+            unlocked = self.appear(unlock_rule)
+            if locked and not unlocked:
+                return lock_rule, unlock_rule, 'locked'
+            if unlocked and not locked:
+                return lock_rule, unlock_rule, 'unlocked'
+        return None
+
+    def ensure_team_lock(
+        self,
+        enable: bool,
+        candidate_pairs: Optional[Sequence[tuple[Optional[RuleImage], Optional[RuleImage]]]] = None,
+        *,
+        detect_timeout: float = 1.5,
+        click_timeout: float = 6.0,
+        interval: float = 1.5,
+    ) -> bool:
+        """通用自适应阵容锁定/解锁：
+        1. 依次探测活动专有与通用 (lock, unlock) 图标对（如新版活动『阵容』锁与旧版活动锁）；
+        2. 若已处于目标状态则立即返回；
+        3. 若处于相反状态则点击命中的对应图标并等待切换完成；
+        4. 若所有已知图标均未命中（无锁按钮或全新未知样式），短暂探测后安全跳过，绝不阻塞卡死。
+        """
+        pairs: list[tuple[Optional[RuleImage], Optional[RuleImage]]] = []
+        if candidate_pairs:
+            pairs.extend(candidate_pairs)
+        generic_pair = (
+            getattr(self, 'I_GENERIC_TEAM_LOCK', None),
+            getattr(self, 'I_GENERIC_TEAM_UNLOCK', None),
+        )
+        if generic_pair not in pairs:
+            pairs.append(generic_pair)
+
+        detect_timer = Timer(detect_timeout).start()
+        matched: tuple[RuleImage, RuleImage, str] | None = None
+        while True:
+            self.screenshot()
+            matched = self._detect_matched_lock_pair(pairs)
+            if matched is not None or detect_timer.reached():
+                break
+            time.sleep(0.3)
+
+        if matched is None:
+            logger.warning(f"[{self.current_climb_type}] 未识别到已知阵容锁定/解锁图标，跳过阵容锁定操作避免卡死")
+            return False
+
+        lock_rule, unlock_rule, state = matched
+        if enable and state == 'locked':
+            logger.info(f"[{self.current_climb_type}] 阵容已处于锁定状态 ({lock_rule.name})")
+            return True
+        if not enable and state == 'unlocked':
+            logger.info(f"[{self.current_climb_type}] 阵容已处于解锁状态 ({unlock_rule.name})")
+            return True
+
+        click_rule, stop_rule = (unlock_rule, lock_rule) if enable else (lock_rule, unlock_rule)
+        return bool(self.ui_click(click_rule, stop=stop_rule, interval=interval, timeout=click_timeout))
+
     def lock_team(self, battle_conf: GeneralBattleConfig):
-        """阵容锁定/解锁处理，子类根据各模式实际 UI 资产覆写或注入。"""
-        pass
+        """阵容锁定/解锁处理，子类可传入专有锁图标对或直接复用通用自适应实现。"""
+        self.ensure_team_lock(battle_conf.lock_team_enable)
 
     def _exit_matcher(self) -> ExitMatcher | None:
         """默认以右下角通用挑战 OCR 作为战斗结算回房识别条件。"""
         return self.O_GENERIC_FIRE
+
+    @property
+    def _default_fire_ocr_rules(self) -> tuple[RuleOcr, ...]:
+        return (
+            self.O_GENERIC_FIRE,
+            self.O_GENERIC_FIRE_START,
+            self.O_GENERIC_FIRE_ATTACK,
+            self.O_GENERIC_FIRE_BATTLE,
+            self.O_GENERIC_FIRE_CHAR,
+        )
 
     def find_fire_button(
         self,
@@ -334,13 +409,7 @@ class BaseActivity(GeneralBattle, RightActivity, SwitchSoul, UsedTicketsCount, B
         if fire_ocr is not None and self.ocr_appear(fire_ocr):
             return fire_ocr.coord()
 
-        rules = candidates if candidates is not None else (
-            self.O_GENERIC_FIRE,
-            self.O_GENERIC_FIRE_START,
-            self.O_GENERIC_FIRE_ATTACK,
-            self.O_GENERIC_FIRE_BATTLE,
-            self.O_GENERIC_FIRE_CHAR,
-        )
+        rules = candidates if candidates is not None else self._default_fire_ocr_rules
         for rule in rules:
             if rule and self.ocr_appear(rule):
                 return rule.coord()
@@ -364,13 +433,7 @@ class BaseActivity(GeneralBattle, RightActivity, SwitchSoul, UsedTicketsCount, B
         if fire_ocr is not None and self.ocr_appear_click(fire_ocr, interval=interval):
             return True
 
-        for rule in (
-            self.O_GENERIC_FIRE,
-            self.O_GENERIC_FIRE_START,
-            self.O_GENERIC_FIRE_ATTACK,
-            self.O_GENERIC_FIRE_BATTLE,
-            self.O_GENERIC_FIRE_CHAR,
-        ):
+        for rule in self._default_fire_ocr_rules:
             if rule and self.ocr_appear_click(rule, interval=interval):
                 return True
 
@@ -400,6 +463,27 @@ class BaseActivity(GeneralBattle, RightActivity, SwitchSoul, UsedTicketsCount, B
         c_confirm_small = confirm_small_image if confirm_small_image is not None else GlobalGameAssets.I_UI_CONFIRM_SAMLL
         c_no_tickets = no_tickets_image if no_tickets_image is not None else GlobalGameAssets.I_UI_BACK_RED
 
+        # 若进入战斗流程前界面已存在 c_no_tickets（如带右上角红叉关闭按钮的模态爬塔弹窗），
+        # 说明它是房间本身的关闭按钮而非点击挑战后弹出的无票弹窗，避免误判门票耗尽。
+        self.screenshot()
+        if c_no_tickets and self.appear(c_no_tickets):
+            logger.debug(f"[{self.current_climb_type}] 进场前已存在 {getattr(c_no_tickets, 'name', 'close_btn')}，判定为模态界面自身关闭按钮，忽略无票误判")
+            c_no_tickets = None
+
+        def _check_buy_window_and_no_tickets(interval: float) -> None:
+            # 门票不足购买弹窗前置检测：若已弹出购买弹窗，绝不重试，直接关闭并切换
+            if self.is_ticket_buy_window():
+                self.handle_ticket_buy_window(self.current_climb_type)
+            if c_no_tickets and self.appear(c_no_tickets, interval=interval):
+                logger.warning(f"[{self.current_climb_type}] 出现关闭/资源不足标志，判定门票耗尽")
+                raise TicketsNotEnough
+
+        def _click_confirm_popup(interval: float) -> bool:
+            return bool(
+                self.appear_then_click(c_confirm_small, interval=interval)
+                or self.appear_then_click(c_confirm, interval=interval)
+            )
+
         wait_timer = Timer(max_clicks * 15 + 15).start()
         click_times = 0
         while True:
@@ -407,7 +491,6 @@ class BaseActivity(GeneralBattle, RightActivity, SwitchSoul, UsedTicketsCount, B
             if self.is_in_battle(False):
                 return True
 
-            # 门票不足购买弹窗前置检测：若已弹出购买弹窗，绝不重试，直接关闭并切换
             if self.is_ticket_buy_window():
                 self.handle_ticket_buy_window(self.current_climb_type)
 
@@ -423,8 +506,7 @@ class BaseActivity(GeneralBattle, RightActivity, SwitchSoul, UsedTicketsCount, B
                 logger.warning(f"[{self.current_climb_type}] 出现关闭/资源不足标志，判定门票耗尽")
                 raise TicketsNotEnough
 
-            if self.appear_then_click(c_confirm_small, interval=1) or \
-               self.appear_then_click(c_confirm, interval=1):
+            if _click_confirm_popup(interval=1):
                 time.sleep(0.8)
                 continue
 
@@ -449,12 +531,9 @@ class BaseActivity(GeneralBattle, RightActivity, SwitchSoul, UsedTicketsCount, B
                     # 优先检测是否由于门票不足弹出购买弹窗，一旦发现立刻阻断重试并直接切换模式
                     if self.is_ticket_buy_window():
                         self.handle_ticket_buy_window(self.current_climb_type)
-                    if self.appear_then_click(c_confirm_small, interval=0.5) or \
-                       self.appear_then_click(c_confirm, interval=0.5):
+                    if _click_confirm_popup(interval=0.5):
                         continue
-                    if c_no_tickets and self.appear(c_no_tickets, interval=0.5):
-                        logger.warning(f"[{self.current_climb_type}] 出现关闭/资源不足标志，判定门票耗尽")
-                        raise TicketsNotEnough
+                    _check_buy_window_and_no_tickets(interval=0.5)
 
                 continue
 
@@ -716,46 +795,61 @@ class BaseActivity(GeneralBattle, RightActivity, SwitchSoul, UsedTicketsCount, B
             time.sleep(0.3)
         return False
 
-    def find_configured_battle_name_box(self, roi: tuple[int, int, int, int] = (150, 100, 950, 500)) -> tuple[tuple[int, int, int, int], str] | None:
-        """尝试在指定区域搜索配置的『战斗界面名称』（如『亘地回响』）。
-
-        自适应容错定位层次：
-        1. 完整词匹配：如『亘地回响』；
-        2. 核心双字/形似字匹配：如『回响』、『亘地』、『日地』、『旦地』、『地回』等；
-        3. 单字符合 + 包含『战斗』两个字：只要有一个字符合（含形似字如『地』、『日』）且存在『战斗』，即可复合定位。
-
-        优化特性：
-        - 仅执行 1 次全图 ROI OCR 检测，消除多轮候选词重复推理耗时；
-        - 支持多文字框坐标联合包围盒计算，精准定位居中点击点；
-        - 成功返回 ((x, y, w, h), matched_name)，未找到返回 None。
-        """
+    def _get_configured_climb_page_names(self) -> tuple[str, str]:
+        """获取配置的 (探索界面名称, 战斗界面名称)。"""
         conf_obj = getattr(self.config.model, 'activity_shikigami', None)
         if not conf_obj or not hasattr(conf_obj, 'general_climb'):
-            return None
-        configured_name = getattr(conf_obj.general_climb, 'battle_page_name', '').strip()
+            return '', ''
+        gc = conf_obj.general_climb
+        raw_explore = getattr(gc, 'explore_page_name', '')
+        raw_battle = getattr(gc, 'battle_page_name', '')
+        explore_name = raw_explore.strip() if isinstance(raw_explore, str) else ''
+        battle_name = raw_battle.strip() if isinstance(raw_battle, str) else ''
+        return explore_name, battle_name
+
+    def _detect_roi_ocr_boxes(
+        self,
+        configured_name: str,
+        roi: tuple[int, int, int, int],
+        rule_name: str,
+    ) -> tuple[RuleOcr, list] | None:
         if not configured_name or not self.exist_image():
             return None
-
-        # 1. 常见艺术字体形似字映射表（游戏美术字易识别形似字）
-        alias_map = {
-            '亘': ['日', '旦', '且'],
-            '地': ['土'],
-            '响': ['向', '晌'],
-            '回': ['同', '口'],
-        }
-
-        # 2. 单次 OCR 检测整个 ROI 区域，获取所有文字识别框
         search_rule = RuleOcr(
             roi=roi,
             area=roi,
             mode="Full",
             method="Default",
             keyword=configured_name,
-            name=f"O_SEARCH_BATTLE_{configured_name}",
+            name=rule_name,
         )
         boxed_results = search_rule.detect_and_ocr(self.device.image)
         if not boxed_results:
             return None
+        return search_rule, boxed_results
+
+    def _match_configured_name_in_boxed_results(
+        self,
+        configured_name: str,
+        boxed_results: list,
+        search_rule: RuleOcr,
+        roi: tuple[int, int, int, int],
+        *,
+        mode: str = 'battle',
+    ) -> tuple[tuple[int, int, int, int], str] | None:
+        """在已识别的 OCR 框列表中匹配配置的界面名称（完整词 -> 双字形似字 -> 单字+标签）。"""
+        if not configured_name or not boxed_results:
+            return None
+
+        label = '探索界面名称' if mode == 'explore' else '战斗界面名称'
+
+        # 常见艺术字体形似字映射表（游戏美术字易识别形似字）
+        alias_map = {
+            '亘': ['日', '旦', '且'],
+            '地': ['土'],
+            '响': ['向', '晌'],
+            '回': ['同', '口'],
+        }
 
         def get_box_from_indices(indices: list[int]) -> tuple[int, int, int, int]:
             all_x = []
@@ -779,7 +873,7 @@ class BaseActivity(GeneralBattle, RightActivity, SwitchSoul, UsedTicketsCount, B
         hits = search_rule.filter(boxed_results, configured_name)
         if hits:
             box = get_box_from_indices(hits)
-            logger.info(f"定向识别到完整战斗界面名称 [{configured_name}] 于 {box}")
+            logger.info(f"定向识别到完整{label} [{configured_name}] 于 {box}")
             return box, configured_name
 
         # 层次 2：核心双字组合及形似字匹配
@@ -811,87 +905,172 @@ class BaseActivity(GeneralBattle, RightActivity, SwitchSoul, UsedTicketsCount, B
                 hits = search_rule.filter(boxed_results, cand)
                 if hits:
                     box = get_box_from_indices(hits)
-                    logger.info(f"定向两字符合识别到战斗界面名称 [{cand}] 于 {box}")
+                    logger.info(f"定向两字符合识别到{label} [{cand}] 于 {box}")
                     return box, cand
 
-        # 层次 3：单字符合 + 存在『战斗』两个字复合匹配
+        # 层次 3：单字符合 + 存在『探索』/『战斗』标签复合匹配
         target_chars = set(chars)
         for c in list(target_chars):
             if c in alias_map:
                 target_chars.update(alias_map[c])
-        # 排除战斗字面本身，避免自我匹配
-        name_chars_without_battle = target_chars - {'战', '斗'}
-        if not name_chars_without_battle:
-            name_chars_without_battle = target_chars
+        tag_chars = {'探', '索', '战', '斗'} if mode == 'explore' else {'战', '斗'}
+        name_chars_without_tag = target_chars - tag_chars
+        if not name_chars_without_tag:
+            name_chars_without_tag = target_chars
 
-        # 查找是否存在『战斗』
-        battle_indices = [i for i, r in enumerate(boxed_results) if '战斗' in r.ocr_text]
-        if not battle_indices:
-            hits_battle = search_rule.filter(boxed_results, '战斗')
-            if hits_battle:
-                battle_indices = hits_battle
-        if not battle_indices:
-            battle_indices = [i for i, r in enumerate(boxed_results) if '战' in r.ocr_text]
+        tag_keywords = ('探索', '探', '战斗', '战') if mode == 'explore' else ('战斗', '战')
+        tag_indices: list[int] = []
+        matched_tag = '探索' if mode == 'explore' else '战斗'
+        for kw in tag_keywords:
+            tag_indices = [i for i, r in enumerate(boxed_results) if kw in r.ocr_text]
+            if not tag_indices and len(kw) > 1:
+                tag_indices = search_rule.filter(boxed_results, kw) or []
+            if tag_indices:
+                matched_tag = kw
+                break
 
-        if battle_indices:
+        if tag_indices:
             char_hits: list[tuple[int, str]] = []
             for i, r in enumerate(boxed_results):
-                for c in name_chars_without_battle:
+                for c in name_chars_without_tag:
                     if c in r.ocr_text:
                         char_hits.append((i, c))
                         break
 
             if char_hits:
-                # 寻找与『战斗』位置最近的单字框进行联合定位
                 best_char_idx, best_char = char_hits[0]
-                best_battle_idx = battle_indices[0]
+                best_tag_idx = tag_indices[0]
                 min_dist = float('inf')
 
                 for c_idx, c_val in char_hits:
                     c_box = boxed_results[c_idx].box
                     c_center = (sum(pt[0] for pt in c_box) / len(c_box), sum(pt[1] for pt in c_box) / len(c_box))
-                    for b_idx in battle_indices:
-                        b_box = boxed_results[b_idx].box
-                        b_center = (sum(pt[0] for pt in b_box) / len(b_box), sum(pt[1] for pt in b_box) / len(b_box))
-                        dist = ((c_center[0] - b_center[0]) ** 2 + (c_center[1] - b_center[1]) ** 2) ** 0.5
+                    for t_idx in tag_indices:
+                        t_box = boxed_results[t_idx].box
+                        t_center = (sum(pt[0] for pt in t_box) / len(t_box), sum(pt[1] for pt in t_box) / len(t_box))
+                        dist = ((c_center[0] - t_center[0]) ** 2 + (c_center[1] - t_center[1]) ** 2) ** 0.5
                         if dist < min_dist:
                             min_dist = dist
                             best_char_idx, best_char = c_idx, c_val
-                            best_battle_idx = b_idx
+                            best_tag_idx = t_idx
 
-                # 合并单字框与战斗框为统一入口卡片点击区域
-                combined_indices = list(set([best_char_idx, best_battle_idx]))
+                combined_indices = list(set([best_char_idx, best_tag_idx]))
                 box = get_box_from_indices(combined_indices)
-                matched_desc = f"{best_char}+战斗"
-                logger.info(f"定向单字+战斗复合识别成功 [{matched_desc}] 于 {box} (距战斗标签={min_dist:.1f}px)")
+                matched_desc = f"{best_char}+{matched_tag}"
+                logger.info(f"定向单字+{matched_tag}复合识别成功 [{matched_desc}] 于 {box} (距标签={min_dist:.1f}px)")
                 return box, matched_desc
 
         return None
 
+    def find_configured_explore_name_box(self, roi: tuple[int, int, int, int] = (150, 100, 950, 500)) -> tuple[tuple[int, int, int, int], str] | None:
+        """尝试在指定区域搜索配置的『探索界面名称』（用于识别活动门票界面，如『亘地回响』）。"""
+        explore_name, _ = self._get_configured_climb_page_names()
+        detected = self._detect_roi_ocr_boxes(explore_name, roi, f"O_SEARCH_EXPLORE_{explore_name}")
+        if not detected:
+            return None
+        search_rule, boxed_results = detected
+        return self._match_configured_name_in_boxed_results(
+            explore_name, boxed_results, search_rule, roi, mode='explore'
+        )
+
+    def find_configured_battle_name_box(self, roi: tuple[int, int, int, int] = (150, 100, 950, 500)) -> tuple[tuple[int, int, int, int], str] | None:
+        """尝试在指定区域搜索配置的『战斗界面名称』（用于识别体力门票界面，如『亘地回响』）。"""
+        _, battle_name = self._get_configured_climb_page_names()
+        detected = self._detect_roi_ocr_boxes(battle_name, roi, f"O_SEARCH_BATTLE_{battle_name}")
+        if not detected:
+            return None
+        search_rule, boxed_results = detected
+        return self._match_configured_name_in_boxed_results(
+            battle_name, boxed_results, search_rule, roi, mode='battle'
+        )
+
+    def find_configured_act_name_box(
+        self,
+        climb_type: Optional[str] = None,
+        roi: tuple[int, int, int, int] = (150, 100, 950, 500),
+        *,
+        allow_any: bool = False,
+    ) -> tuple[tuple[int, int, int, int], str] | None:
+        """按爬塔模式查找配置界面入口框：
+        - pass（活动门票界面）使用『探索界面名称』（explore_page_name）
+        - ap（体力门票界面）使用『战斗界面名称』（battle_page_name）
+        - allow_any=True 时（用于活动主界面判定），在单次 OCR 中依次检查两个配置名称。
+        """
+        raw_mode = climb_type if climb_type is not None else getattr(self, 'current_climb_type', 'pass')
+        mode = raw_mode.strip().lower() if isinstance(raw_mode, str) else 'pass'
+
+        if not allow_any:
+            if mode == 'pass':
+                return self.find_configured_explore_name_box(roi=roi)
+            if mode == 'ap':
+                return self.find_configured_battle_name_box(roi=roi)
+            return self.find_configured_battle_name_box(roi=roi) or self.find_configured_explore_name_box(roi=roi)
+
+        explore_name, battle_name = self._get_configured_climb_page_names()
+        candidates = (
+            [('battle', battle_name), ('explore', explore_name)]
+            if mode == 'ap'
+            else [('explore', explore_name), ('battle', battle_name)]
+        )
+        ordered: list[tuple[str, str]] = []
+        seen_names: set[str] = set()
+        for m, name in candidates:
+            if name and name not in seen_names:
+                ordered.append((m, name))
+                seen_names.add(name)
+
+        if not ordered:
+            return None
+
+        detected = self._detect_roi_ocr_boxes(ordered[0][1], roi, f"O_SEARCH_ACT_{ordered[0][1]}")
+        if not detected:
+            return None
+        search_rule, boxed_results = detected
+        for m, name in ordered:
+            matched = self._match_configured_name_in_boxed_results(
+                name, boxed_results, search_rule, roi, mode=m
+            )
+            if matched is not None:
+                return matched
+        return None
+
+    def _click_ocr_box_center(
+        self,
+        box: tuple[int, int, int, int],
+        *,
+        half_size: int,
+        rule_name: str,
+        interval: float,
+    ) -> bool:
+        x, y, w, h = box
+        cx = int(x + w / 2)
+        cy = int(y + h / 2)
+        roi = (max(0, cx - half_size), max(0, cy - half_size), half_size * 2, half_size * 2)
+        return bool(self.click(RuleClick(roi_front=roi, roi_back=roi, name=rule_name), interval=interval))
+
     def find_and_click_act_battle(self, specific_rule=None, interval: float = 1.0) -> bool:
-        """自适应寻找活动主界面中的『战斗』/『爬塔』核心玩法入口并点击。
+        """自适应寻找活动主界面中的『探索』(活动门票)/『战斗』(体力门票)核心玩法入口并点击。
 
         自适应策略：
-        0. 优先尝试定向识别用户配置的『战斗界面名称』（如『亘地回响』）并居中点击；
+        0. 优先按当前爬塔模式定向识别配置的界面名称：
+           - pass（活动门票界面）：优先匹配『探索界面名称』（explore_page_name）
+           - ap（体力门票界面）：优先匹配『战斗界面名称』（battle_page_name）
         1. 尝试自适应 OCR 搜索包含『战斗』/『爬塔』/『战』的文字并动态居中点击；
-        2. 若提供了专有规则（如特定切图 I_TO_BATTLE_MAIN）且当前可见，执行回退点击。
+        2. 若为 ap 模式且未配置战斗界面名称，回退尝试『探索界面名称』以兼容单入口活动；
+        3. 若提供了专有规则（如特定切图 I_TO_BATTLE_MAIN）且当前可见，执行回退点击。
         """
         self.screenshot()
+        raw_mode = getattr(self, 'current_climb_type', 'pass')
+        mode = raw_mode.strip().lower() if isinstance(raw_mode, str) else 'pass'
 
-        # 0. 优先尝试定向搜索并居中点击用户配置的『战斗界面名称』
-        found = self.find_configured_battle_name_box()
+        # 0. 优先尝试按模式定向搜索并居中点击配置的『探索界面名称』/『战斗界面名称』
+        found = self.find_configured_act_name_box(climb_type=mode, allow_any=False)
         if found:
             box, matched_name = found
             x, y, w, h = box
-            cx = int(x + w / 2)
-            cy = int(y + h / 2)
-            logger.info(f"成功定向定位到配置战斗入口 [{matched_name}] 于 ({cx}, {cy})，执行居中点击")
-            click_rule = RuleClick(
-                roi_front=(max(0, cx - 20), max(0, cy - 20), 40, 40),
-                roi_back=(max(0, cx - 20), max(0, cy - 20), 40, 40),
-                name=f"click_configured_{matched_name}",
-            )
-            return bool(self.click(click_rule, interval=interval))
+            entry_label = '探索' if mode == 'pass' else '战斗'
+            logger.info(f"成功定向定位到配置{entry_label}入口 [{matched_name}] 于 ({int(x + w / 2)}, {int(y + h / 2)})，执行居中点击")
+            return self._click_ocr_box_center(box, half_size=20, rule_name=f"click_configured_{matched_name}", interval=interval)
 
         # 1. 尝试自适应 OCR 语义定位
         for rule in (
@@ -904,17 +1083,20 @@ class BaseActivity(GeneralBattle, RightActivity, SwitchSoul, UsedTicketsCount, B
             box = rule.ocr(self.device.image)
             if box and box != (0, 0, 0, 0):
                 x, y, w, h = box
-                cx = int(x + w / 2)
-                cy = int(y + h / 2)
-                logger.info(f"自适应定位到活动主界面战斗入口 [{rule.keyword}] 于 ({cx}, {cy})，执行居中点击")
-                click_rule = RuleClick(
-                    roi_front=(max(0, cx - 15), max(0, cy - 15), 30, 30),
-                    roi_back=(max(0, cx - 15), max(0, cy - 15), 30, 30),
-                    name=f"generic_{rule.name}",
-                )
-                return bool(self.click(click_rule, interval=interval))
+                logger.info(f"自适应定位到活动主界面战斗入口 [{rule.keyword}] 于 ({int(x + w / 2)}, {int(y + h / 2)})，执行居中点击")
+                return self._click_ocr_box_center(box, half_size=15, rule_name=f"generic_{rule.name}", interval=interval)
 
-        # 2. 尝试专有切图回退
+        # 2. ap 模式未单独配置战斗界面名称时，回退尝试探索界面名称以兼容单入口爬塔活动
+        _, battle_name = self._get_configured_climb_page_names()
+        if mode == 'ap' and not battle_name:
+            found_explore = self.find_configured_explore_name_box()
+            if found_explore:
+                box, matched_name = found_explore
+                x, y, w, h = box
+                logger.info(f"体力模式未配置战斗界面名称，回退定位探索入口 [{matched_name}] 于 ({int(x + w / 2)}, {int(y + h / 2)})，执行居中点击")
+                return self._click_ocr_box_center(box, half_size=20, rule_name=f"click_configured_{matched_name}", interval=interval)
+
+        # 3. 尝试专有切图回退
         target_rule = specific_rule or getattr(self, "I_TO_BATTLE_MAIN", None)
         if target_rule and self.appear(target_rule):
             logger.info("自适应未命中，使用专有切图回退点击活动战斗入口")
@@ -924,13 +1106,16 @@ class BaseActivity(GeneralBattle, RightActivity, SwitchSoul, UsedTicketsCount, B
         return False
 
     def find_and_click_map_battle(self, specific_rule=None, interval: float = 1.5) -> bool:
-        """自适应寻找中转地图左侧区域的战斗关卡入口并点击。
+        """自适应寻找中转地图左侧区域的探索(活动门票)/战斗(体力门票)关卡入口并点击。
 
         自适应策略：
         1. 若提供了专有规则（如 I_MAP_GOTO_BATTLE）且匹配成功，优先点击；
-        2. 优先在左侧区域 (0, 100, 260, 400) 识别 '战斗' 或 '战'，动态居中点击该卡片；
-        3. 否则自适应安全点击左侧第 1 个战斗关卡卡片中心 (120, 160)；
-        4. 彻底消除对每期关卡名称（如『虚无精锐』）死图切图的依赖。
+        2. 按当前爬塔模式定向匹配左侧卡片区域 (0, 100, 260, 400) 配置的界面名称：
+           - pass（活动门票）：优先匹配『探索界面名称』（explore_page_name）
+           - ap（体力门票）：优先匹配『战斗界面名称』（battle_page_name）
+        3. 在左侧区域 (0, 100, 260, 400) 自适应识别标签（pass 模式优先 '探索'，再 '战斗'/'战'），动态居中点击；
+        4. 若为 ap 模式且未配置战斗界面名称，回退尝试探索界面名称以兼容单入口；
+        5. 否则自适应安全点击左侧第 1 个战斗关卡卡片中心 (120, 160)。
         """
         # 0. 中转地图卡片滑动与转场动效缓冲等待
         time.sleep(0.5)
@@ -941,6 +1126,34 @@ class BaseActivity(GeneralBattle, RightActivity, SwitchSoul, UsedTicketsCount, B
             logger.info("在中转地图上检测到推荐关卡切图，执行点击")
             return bool(self.appear_then_click(target_rule, interval=interval))
 
+        map_roi = (0, 100, 260, 400)
+        raw_mode = getattr(self, 'current_climb_type', 'pass')
+        mode = raw_mode.strip().lower() if isinstance(raw_mode, str) else 'pass'
+
+        # 2. 优先按模式在中转地图左侧卡片区域识别配置的『探索界面名称』/『战斗界面名称』
+        found = self.find_configured_act_name_box(climb_type=mode, roi=map_roi, allow_any=False)
+        if found:
+            box, matched_name = found
+            x, y, w, h = box
+            entry_label = '探索' if mode == 'pass' else '战斗'
+            logger.info(f"在中转地图左侧卡片区域定向定位到{entry_label}入口 [{matched_name}] 于 ({int(x + w / 2)}, {int(y + h / 2)})，执行点击")
+            return self._click_ocr_box_center(box, half_size=20, rule_name=f"click_map_configured_{matched_name}", interval=interval)
+
+        # 3. pass 模式未命中配置名时，优先识别左侧卡片中的『探索』标签，避免误点『战斗』卡片
+        if mode == 'pass':
+            explore_rule = RuleOcr(
+                roi=map_roi,
+                area=map_roi,
+                mode="Full",
+                method="Default",
+                keyword="探索",
+                name="map_explore_entrance",
+            )
+            if self.ocr_appear(explore_rule):
+                x, y = explore_rule.coord()
+                logger.info(f"在中转地图左侧卡片区域自适应定位到探索入口 [探索] 于 ({x}, {y})，执行点击")
+                return bool(self.ocr_appear_click(explore_rule, interval=interval))
+
         for rule in (
             getattr(self, "O_MAP_BATTLE_ENTRANCE", None),
             getattr(self, "O_MAP_BATTLE_ENTRANCE_CHAR", None),
@@ -949,6 +1162,16 @@ class BaseActivity(GeneralBattle, RightActivity, SwitchSoul, UsedTicketsCount, B
                 x, y = rule.coord()
                 logger.info(f"在中转地图左侧卡片区域自适应定位到关卡入口 [{rule.keyword}] 于 ({x}, {y})，执行点击")
                 return bool(self.ocr_appear_click(rule, interval=interval))
+
+        # 4. ap 模式未单独配置战斗界面名称时，回退尝试探索界面名称以兼容单入口
+        _, battle_name = self._get_configured_climb_page_names()
+        if mode == 'ap' and not battle_name:
+            found_explore = self.find_configured_explore_name_box(roi=map_roi)
+            if found_explore:
+                box, matched_name = found_explore
+                x, y, w, h = box
+                logger.info(f"中转地图体力模式未配置战斗界面名称，回退定位探索入口 [{matched_name}] 于 ({int(x + w / 2)}, {int(y + h / 2)})，执行点击")
+                return self._click_ocr_box_center(box, half_size=20, rule_name=f"click_map_configured_{matched_name}", interval=interval)
 
         # 通用关卡入口区域兜底点击（左侧第 1 个关卡卡片中心）
         logger.info("在中转地图上执行左侧推荐关卡自适应安全点击 (120, 160)")

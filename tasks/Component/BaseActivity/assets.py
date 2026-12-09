@@ -21,6 +21,13 @@ class BaseActivityAssets:
 	C_OVERVIEW_GOTO_ACT = RuleClick(roi_front=(1030,615,190,65), roi_back=(1030,615,190,65), name="overview_goto_act")
 
 
+	# Image Rule Assets
+	# 通用活动界面阵容锁定图标 
+	I_GENERIC_TEAM_LOCK = RuleImage(roi_front=(885,610,20,25), roi_back=(650,580,450,140), threshold=0.75, method="Template matching", file="./tasks/Component/BaseActivity/ba/ba_generic_team_lock.png")
+	# 通用活动界面阵容解锁图标 
+	I_GENERIC_TEAM_UNLOCK = RuleImage(roi_front=(885,610,20,25), roi_back=(650,580,450,140), threshold=0.75, method="Template matching", file="./tasks/Component/BaseActivity/ba/ba_generic_team_unlock.png")
+
+
 	# Ocr Rule Assets
 	# 通用右下角挑战按钮OCR (挑战) 
 	O_GENERIC_FIRE = RuleOcr(roi=(1073,515,199,196), area=(1073,515,199,196), mode="Full", method="Default", keyword="挑战", name="generic_fire")

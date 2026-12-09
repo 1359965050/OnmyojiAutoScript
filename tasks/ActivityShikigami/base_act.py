@@ -109,8 +109,20 @@ class BaseAct(BaseActivity, ActivityShikigamiAssets):
                 cur_room_mode = self.get_current_climb_mode()
                 if cur_room_mode in ('pass', 'ap') and climb_type in ('pass', 'ap'):
                     if cur_room_mode != climb_type:
-                        self.ensure_climb_mode(climb_type)
-                    self.navigator.current_page = dest_page
+                        if self.ensure_climb_mode(climb_type):
+                            self.navigator.current_page = dest_page
+                        else:
+                            logger.info(f"[{climb_type}] 房间内模式切换未生效，返回活动入口页面重新进入")
+                            hub_page = (
+                                pages.page_act_map
+                                if getattr(self.conf.general_climb, 'special_act_map', True)
+                                else pages.page_act
+                            )
+                            self.goto_page(hub_page)
+                            self.goto_page(dest_page)
+                            self.ensure_climb_mode(climb_type)
+                    else:
+                        self.navigator.current_page = dest_page
                 else:
                     self.goto_page(dest_page)
                     if climb_type in ('pass', 'ap'):
@@ -217,20 +229,20 @@ class BaseAct(BaseActivity, ActivityShikigamiAssets):
         )
 
     def lock_team(self, battle_conf: GeneralBattleConfig):
-        """根据配置判断当前爬塔类型是否锁定阵容，并执行锁定或解锁。"""
+        """根据配置判断当前爬塔类型是否锁定阵容，并执行多样式自适应锁定或解锁。"""
         enable = battle_conf.lock_team_enable
-        if enable:
-            logger.info(f'Lock {self.climb_type} team')
-            match self.climb_type:
-                case 'ap' | 'boss':
-                    self.ui_click(self.I_AP_UNLOCK, stop=self.I_AP_LOCK, interval=1.5)
-                case _:
-                    self.ui_click(self.I_UNLOCK, stop=self.I_LOCK, interval=1.5)
-            return
-
-        logger.info(f'Unlock {self.climb_type} team')
+        logger.info(f"{'Lock' if enable else 'Unlock'} {self.climb_type} team")
         match self.climb_type:
             case 'ap' | 'boss':
-                self.ui_click(self.I_AP_LOCK, stop=self.I_AP_UNLOCK, interval=1.5)
+                pairs = [
+                    (self.I_AP_LOCK, self.I_AP_UNLOCK),
+                    (self.I_GENERIC_TEAM_LOCK, self.I_GENERIC_TEAM_UNLOCK),
+                    (self.I_LOCK, self.I_UNLOCK),
+                ]
             case _:
-                self.ui_click(self.I_LOCK, stop=self.I_UNLOCK, interval=1.5)
+                pairs = [
+                    (self.I_LOCK, self.I_UNLOCK),
+                    (self.I_GENERIC_TEAM_LOCK, self.I_GENERIC_TEAM_UNLOCK),
+                    (self.I_AP_LOCK, self.I_AP_UNLOCK),
+                ]
+        self.ensure_team_lock(enable, candidate_pairs=pairs)

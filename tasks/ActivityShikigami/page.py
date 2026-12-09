@@ -29,12 +29,19 @@ def action_map_goto_battle(task) -> bool:
         return task.find_and_click_map_battle()
     return False
 
+def action_act_back(task) -> bool:
+    """通用活动返回动作：兼容左上角黄色返回键与模态弹窗右上角红叉关闭键。"""
+    return bool(
+        task.appear_then_click(GlobalGameAssets.I_UI_BACK_YELLOW, interval=0.8)
+        or task.appear_then_click(GlobalGameAssets.I_UI_BACK_RED, interval=0.8)
+    )
+
 # 活动主界面页面识别器（带前置快速过滤与互斥保护）
 def check_page_act(task) -> bool:
     """活动主界面识别：
     1. 必须存在左上角黄色返回键，否则绝非活动主界面；
     2. 若已处于爬塔房间（双态胶囊判定为 pass/ap 或检测到阵容锁），互斥短路返回 False，避免多余 OCR；
-    3. 优先检测配置的『战斗界面名称』（如“亘地回响”）；
+    3. 优先检测配置的『探索界面名称』（活动门票）或『战斗界面名称』（体力门票）；
     4. 若未配置或未搜到，通过 OCR 自适应检测主界面战斗入口。
     """
     if not task.appear(GlobalGameAssets.I_UI_BACK_YELLOW):
@@ -44,8 +51,11 @@ def check_page_act(task) -> bool:
     if task.appear(ActivityShikigamiAssets.I_LOCK) or task.appear(ActivityShikigamiAssets.I_UNLOCK):
         return False
 
-    # 优先检测配置的『战斗界面名称』（如“亘地回响”）
-    if hasattr(task, "find_configured_battle_name_box"):
+    # 优先检测配置的『探索界面名称』或『战斗界面名称』
+    if hasattr(task, "find_configured_act_name_box"):
+        if task.find_configured_act_name_box(allow_any=True) is not None:
+            return True
+    elif hasattr(task, "find_configured_battle_name_box"):
         if task.find_configured_battle_name_box() is not None:
             return True
 
@@ -89,11 +99,11 @@ page_act.connect(page_act_map, action_act_goto_battle, key="page_act->page_act_m
 
 # 体力爬塔页面（自适应双态亮度判定，优先级 70）
 page_act_ap = Page(lambda task: getattr(task, "is_climb_mode_ap", lambda: False)(), priority=70)
-page_act_ap.connect(page_act, GlobalGameAssets.I_UI_BACK_YELLOW, key="page_act_ap->page_act")
+page_act_ap.connect(page_act, action_act_back, key="page_act_ap->page_act")
 
 # 门票爬塔页面（自适应双态亮度判定，优先级 70）
 page_act_pass = Page(lambda task: getattr(task, "is_climb_mode_pass", lambda: False)(), priority=70)
-page_act_pass.connect(page_act, GlobalGameAssets.I_UI_BACK_YELLOW, key="page_act_pass->page_act")
+page_act_pass.connect(page_act, action_act_back, key="page_act_pass->page_act")
 
 # 100体爬塔页面
 page_act_ap100 = Page(ActivityShikigamiAssets.I_CLIMB_MODE_AP100, priority=70)

@@ -280,6 +280,22 @@ class UsedTicketsCount(BaseTask):
             return 0, -1, 0
 
         resources = self.parse_top_bar_resources(boxed_results)
+        # 兼容部分模态弹窗将单一门票计数显示在最右侧 (1080~1265, y=6~61) 的情况
+        if not resources and getattr(ocr_rule, 'name', '').upper() == 'GENERIC_TICKETS_BAR':
+            right_rule = RuleOcr(
+                roi=(1080, 6, 185, 55),
+                area=(1080, 6, 185, 55),
+                mode="Full",
+                method="Default",
+                keyword="",
+                name="GENERIC_TICKETS_BAR_RIGHT",
+            )
+            try:
+                right_boxes = right_rule.detect_and_ocr(image, logDisplay=True)
+                resources = self.parse_top_bar_resources(right_boxes)
+            except Exception as e:
+                logger.debug(f"顶栏右侧门票兜底 OCR 识别异常: {e}")
+
         if not resources:
             return 0, -1, 0
 

@@ -1,0 +1,20 @@
+[
+  {
+    "itemName": "generic_team_lock",
+    "imageName": "ba_generic_team_lock.png",
+    "roiFront": "885,610,20,25",
+    "roiBack": "650,580,450,140",
+    "method": "Template matching",
+    "threshold": 0.75,
+    "description": "通用活动界面阵容锁定图标"
+  },
+  {
+    "itemName": "generic_team_unlock",
+    "imageName": "ba_generic_team_unlock.png",
+    "roiFront": "885,610,20,25",
+    "roiBack": "650,580,450,140",
+    "method": "Template matching",
+    "threshold": 0.75,
+    "description": "通用活动界面阵容解锁图标"
+  }
+]
