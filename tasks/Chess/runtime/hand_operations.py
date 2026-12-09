@@ -191,19 +191,17 @@ class ChessHandOperationsMixin:
         )
         position = identity['position']
         sale_key = (identity['type'], identity['name'])
-        count_before = self._hand_card_identity_count(*sale_key)
         logger.info(
             f'Sell Chess lineup card after hand remains full: '
             f'name={self._shikigami_display_name(identity["name"])}, '
             f'position={position}'
         )
-        self.sell_hand_card(position)
-        time.sleep(self.ACTION_SETTLE_INTERVAL)
-        self.screenshot()
-        self.close_shikigami_specifics_if_open()
-        self.screenshot()
-        count_after = self._hand_card_identity_count(*sale_key)
-        if count_after >= count_before:
+        sold_ok, count_before, count_after = self._sell_and_confirm_count(
+            position,
+            sale_key,
+            self.ACTION_SETTLE_INTERVAL,
+        )
+        if not sold_ok:
             logger.warning(
                 'Emergency Chess lineup-card sale not confirmed; '
                 f'count={count_before}->{count_after}'
@@ -218,6 +216,21 @@ class ChessHandOperationsMixin:
             'name': identity['name'],
             'position': position,
         }
+
+    def _sell_and_confirm_count(
+        self,
+        position: tuple[int, int],
+        sale_key: tuple[str, str],
+        settle_interval: float,
+    ) -> tuple[bool, int, int]:
+        count_before = self._hand_card_identity_count(*sale_key)
+        self.sell_hand_card(position)
+        time.sleep(settle_interval)
+        self.screenshot()
+        self.close_shikigami_specifics_if_open()
+        self.screenshot()
+        count_after = self._hand_card_identity_count(*sale_key)
+        return count_after < count_before, count_before, count_after
 
     def _hakuzosu_protect_target_position(
         self,
@@ -381,17 +394,20 @@ class ChessHandOperationsMixin:
             return self._move_failed_action_goldfish(set_index)
         return False
 
-    def _find_hakuzosu_protect_hand_card(self) -> dict | None:
-        """定位手牌中的守护之印。"""
+    def _match_hakuzosu_protect_roi(self, roi: tuple[int, int, int, int]) -> list:
         if self._hakuzosu_protect_target_position() is None:
-            return None
-        matches = self.hakuzosu_protect_rule.match_all_any(
+            return []
+        return self.hakuzosu_protect_rule.match_all_any(
             self.device.image,
-            roi=list(self.HAND_AREA),
+            roi=list(roi),
             threshold=self.hakuzosu_protect_rule.threshold,
             nms_threshold=0.3,
             frame_id=self.device.image_frame_id,
         )
+
+    def _find_hakuzosu_protect_hand_card(self) -> dict | None:
+        """定位手牌中的守护之印。"""
+        matches = self._match_hakuzosu_protect_roi(self.HAND_AREA)
         if not matches:
             return None
         score, x, y, width, height = max(matches, key=lambda item: item[0])
@@ -404,30 +420,14 @@ class ChessHandOperationsMixin:
 
     def _hakuzosu_protect_hand_count(self) -> int:
         """统计完整手牌区中的守护之印数量。"""
-        if self._hakuzosu_protect_target_position() is None:
-            return 0
-        return len(self.hakuzosu_protect_rule.match_all_any(
-            self.device.image,
-            roi=list(self.HAND_AREA),
-            threshold=self.hakuzosu_protect_rule.threshold,
-            nms_threshold=0.3,
-            frame_id=self.device.image_frame_id,
-        ))
+        return len(self._match_hakuzosu_protect_roi(self.HAND_AREA))
 
     def _hakuzosu_protect_match_in_card(
         self,
         card_roi: tuple[int, int, int, int],
     ) -> dict | None:
         """确认指定手牌框是否为守护之印，用于卖卡保护。"""
-        if self._hakuzosu_protect_target_position() is None:
-            return None
-        matches = self.hakuzosu_protect_rule.match_all_any(
-            self.device.image,
-            roi=list(card_roi),
-            threshold=self.hakuzosu_protect_rule.threshold,
-            nms_threshold=0.3,
-            frame_id=self.device.image_frame_id,
-        )
+        matches = self._match_hakuzosu_protect_roi(card_roi)
         if not matches:
             return None
         score, x, y, width, height = max(matches, key=lambda item: item[0])
@@ -618,17 +618,27 @@ class ChessHandOperationsMixin:
 
         # 同一个式神若存在多个模板，每张实际手牌可能产生多个重叠命中。
         # 以人物中心聚类，只计算一次。
-        distinct = []
-        for candidate in sorted(candidates, reverse=True):
-            _, center_x, center_y = candidate
-            if any(
-                abs(center_x - kept_x) <= 32
-                and abs(center_y - kept_y) <= 40
-                for _, kept_x, kept_y in distinct
-            ):
-                continue
-            distinct.append(candidate)
+        distinct = self._deduplicate_by_center(
+            candidates,
+            point_fn=lambda item: (item[1], item[2]),
+            score_fn=lambda item: item[0],
+            dx=32,
+            dy=40,
+        )
         return len(distinct)
+
+    @staticmethod
+    def _deduplicate_by_center(items, *, point_fn, score_fn, dx: int, dy: int) -> list:
+        """按得分降序，以中心坐标 (dx, dy) 容差聚类去重。"""
+        kept_items = []
+        kept_points = []
+        for candidate in sorted(items, key=score_fn, reverse=True):
+            cx, cy = point_fn(candidate)
+            if any(abs(cx - kx) <= dx and abs(cy - ky) <= dy for kx, ky in kept_points):
+                continue
+            kept_items.append(candidate)
+            kept_points.append((cx, cy))
+        return kept_items
 
     def _find_best_shikigami_hand_card(
         self,
@@ -746,19 +756,13 @@ class ChessHandOperationsMixin:
 
         # 不同角色模板可能在同一张卡上同时得到较低分命中。按人物中心
         # 聚类，每个实际卡位只保留最高分结果，避免同一卡被认成两个人。
-        deduplicated = []
-        for candidate in sorted(
+        deduplicated = self._deduplicate_by_center(
             candidates,
-            key=lambda item: item['score'],
-            reverse=True,
-        ):
-            if any(
-                abs(candidate['position'][0] - kept['position'][0]) <= 32
-                and abs(candidate['position'][1] - kept['position'][1]) <= 40
-                for kept in deduplicated
-            ):
-                continue
-            deduplicated.append(candidate)
+            point_fn=lambda item: item['position'],
+            score_fn=lambda item: item['score'],
+            dx=32,
+            dy=40,
+        )
         return sorted(
             deduplicated,
             key=lambda item: item['position'][0],
@@ -956,21 +960,36 @@ class ChessHandOperationsMixin:
             return None
         return max(matches, key=lambda item: item['score'])
 
+    def _scan_badge_area_entries(self) -> list[dict]:
+        """扫描 O_BADGE_AREA 文字区并按屏幕中心坐标返回标准化条目。"""
+        results = self.O_BADGE_AREA.detect_and_ocr(self.device.image)
+        roi_x, roi_y = self.O_BADGE_AREA.roi[:2]
+        entries = []
+        for result in results:
+            text = self._normalize_ocr_text(result.ocr_text).strip('()（）[]【】')
+            if not text:
+                continue
+            points = result.box
+            left = min(int(point[0]) for point in points)
+            right = max(int(point[0]) for point in points)
+            top = min(int(point[1]) for point in points)
+            bottom = max(int(point[1]) for point in points)
+            entries.append({
+                'text': text,
+                'position': (roi_x + (left + right) // 2, roi_y + (top + bottom) // 2),
+                'score': float(result.score),
+            })
+        return entries
+
     def _discover_named_hand_cards(
         self,
         expected_text: str,
         allow_fuzzy: bool,
     ) -> list[dict]:
         """使用完整卡名在手牌文字区定位发现类特殊卡。"""
-        results = self.O_BADGE_AREA.detect_and_ocr(self.device.image)
-        roi_x, roi_y = self.O_BADGE_AREA.roi[:2]
         cards = []
-        for result in results:
-            text = self._normalize_ocr_text(result.ocr_text).strip(
-                '()（）[]【】'
-            )
-            if not text:
-                continue
+        for entry in self._scan_badge_area_entries():
+            text = entry['text']
             if text == expected_text:
                 similarity = 1.0
                 matched = True
@@ -984,21 +1003,12 @@ class ChessHandOperationsMixin:
                 similarity = 0.0
             if not matched:
                 continue
-
-            points = result.box
-            left = min(int(point[0]) for point in points)
-            right = max(int(point[0]) for point in points)
-            top = min(int(point[1]) for point in points)
-            bottom = max(int(point[1]) for point in points)
             cards.append({
                 'kind': expected_text,
                 'text': text,
                 'similarity': similarity,
-                'score': float(result.score),
-                'position': (
-                    roi_x + (left + right) // 2,
-                    roi_y + (top + bottom) // 2,
-                ),
+                'score': entry['score'],
+                'position': entry['position'],
             })
         return sorted(cards, key=lambda item: item['position'][0])
 
@@ -1468,18 +1478,13 @@ class ChessHandOperationsMixin:
 
         # 多个素材可能在同一张卡上产生近邻命中；每个实际卡位只保留
         # 最高分结果。这里保留素材自身矩形，拖动时使用其中心即可。
-        card_matches = []
-        for candidate in sorted(candidates, key=lambda item: item[0], reverse=True):
-            _, x, y, width, height = candidate
-            center_x = x + width // 2
-            center_y = y + height // 2
-            if any(
-                abs(center_x - (kept[1] + kept[3] // 2)) <= 28
-                and abs(center_y - (kept[2] + kept[4] // 2)) <= 40
-                for kept in card_matches
-            ):
-                continue
-            card_matches.append(candidate)
+        card_matches = self._deduplicate_by_center(
+            candidates,
+            point_fn=lambda item: (item[1] + item[3] // 2, item[2] + item[4] // 2),
+            score_fn=lambda item: item[0],
+            dx=28,
+            dy=40,
+        )
 
         detections = []
         for score, x, y, width, height in sorted(
@@ -1536,21 +1541,14 @@ class ChessHandOperationsMixin:
                 frame_id=self.device.image_frame_id,
             ))
 
-        centers = []
-        for score, x, y, width, height in sorted(
+        distinct = self._deduplicate_by_center(
             matches,
-            key=lambda item: item[0],
-            reverse=True,
-        ):
-            center = (x + width // 2, y + height // 2)
-            if any(
-                abs(center[0] - kept[0]) <= 28
-                and abs(center[1] - kept[1]) <= 40
-                for kept in centers
-            ):
-                continue
-            centers.append(center)
-        return len(centers)
+            point_fn=lambda item: (item[1] + item[3] // 2, item[2] + item[4] // 2),
+            score_fn=lambda item: item[0],
+            dx=28,
+            dy=40,
+        )
+        return len(distinct)
 
     def cleanup_non_lineup_hand_cards(
         self,
@@ -1706,14 +1704,12 @@ class ChessHandOperationsMixin:
                 f'position={sell_target["position"]}'
             )
             sale_key = (sell_target['type'], sell_target['name'])
-            count_before = self._hand_card_identity_count(*sale_key)
-            self.sell_hand_card(sell_target['position'])
-            time.sleep(self.SLOW_POLL_INTERVAL)
-            self.screenshot()
-            self.close_shikigami_specifics_if_open()
-            self.screenshot()
-            count_after = self._hand_card_identity_count(*sale_key)
-            if count_after < count_before:
+            sold_ok, count_before, count_after = self._sell_and_confirm_count(
+                sell_target['position'],
+                sale_key,
+                self.SLOW_POLL_INTERVAL,
+            )
+            if sold_ok:
                 sold.append(sell_target['position'])
                 failed_sale_attempts.pop(sale_key, None)
                 clean_confirm_frames = 0
@@ -1827,32 +1823,20 @@ class ChessHandOperationsMixin:
 
     def _recognized_emblem_hand_cards(self) -> list[dict]:
         """OCR 识别手牌中的具体纹章，并映射到符咒图鉴标准名称。"""
-        results = self.O_BADGE_AREA.detect_and_ocr(self.device.image)
-        roi_x, roi_y = self.O_BADGE_AREA.roi[:2]
         cards = []
-        for result in results:
-            text = self._normalize_ocr_text(result.ocr_text).strip(
-                '()（）[]【】'
-            )
-            if not text or text == '发现纹章':
+        for entry in self._scan_badge_area_entries():
+            text = entry['text']
+            if text == '发现纹章':
                 continue
             name, similarity = resolve_grigri_name(text)
             if name is None or grigri_category(name) != 'emblem':
                 continue
-            points = result.box
-            left = min(int(point[0]) for point in points)
-            right = max(int(point[0]) for point in points)
-            top = min(int(point[1]) for point in points)
-            bottom = max(int(point[1]) for point in points)
             cards.append({
                 'name': name,
                 'text': text,
                 'similarity': similarity,
-                'score': float(result.score),
-                'position': (
-                    roi_x + (left + right) // 2,
-                    roi_y + (top + bottom) // 2,
-                ),
+                'score': entry['score'],
+                'position': entry['position'],
             })
         return sorted(cards, key=lambda item: item['position'][0])
 
@@ -1970,40 +1954,92 @@ class ChessHandOperationsMixin:
 
     def _find_badge_hand_card(self) -> dict | None:
         """返回 badge_area 内最左侧“纹章”文字的屏幕坐标。"""
-        results = self.O_BADGE_AREA.detect_and_ocr(self.device.image)
-        matches = []
-        roi_x, roi_y = self.O_BADGE_AREA.roi[:2]
-        for result in results:
-            text = self._normalize_ocr_text(result.ocr_text).strip(
-                '()（）[]【】'
-            )
+        matches = [
+            entry
+            for entry in self._scan_badge_area_entries()
             # “发现纹章”必须由专用完整卡名流程处理；若这里只按
             # “纹章”子串判断，会在使用前被当作普通纹章卖掉并卡死。
-            if text == '发现纹章':
-                continue
-            if '纹章' not in text:
-                continue
-
-            # detect_and_ocr 返回的是相对于 OCR 裁剪区的四点框。
-            points = result.box
-            left = min(int(point[0]) for point in points)
-            right = max(int(point[0]) for point in points)
-            top = min(int(point[1]) for point in points)
-            bottom = max(int(point[1]) for point in points)
-            position = (
-                roi_x + (left + right) // 2,
-                roi_y + (top + bottom) // 2,
-            )
-            matches.append({
-                'text': text,
-                'position': position,
-                'score': float(result.score),
-            })
-
+            if entry['text'] != '发现纹章' and '纹章' in entry['text']
+        ]
         if not matches:
             return None
         matches.sort(key=lambda item: item['position'][0])
         return matches[0]
+
+    def _recall_board_slot_with_retry(
+        self,
+        set_index: int,
+        hand_target: tuple[int, int],
+        *,
+        action: str,
+        point_random: tuple[int, int, int, int],
+        drag_name_prefix: str,
+        base_swipe_duration: float,
+        retry_swipe_duration: float,
+        fail_error_msg: str,
+        did_not_clear_msg: str,
+        for_deploy: bool,
+    ) -> str:
+        """拖拽指定棋盘站位下阵，含金鱼占位处理与 3 次失败熔断。"""
+        source = self._set_position(set_index)
+        for attempt in range(1, self.ACTION_ICON_MAX_ATTEMPTS + 1):
+            drag_source = source if attempt == 1 else (source[0], source[1] - 14)
+            Press_and_Drag(
+                self.device,
+                p1=drag_source,
+                p2=hand_target,
+                hold_duration=0.6 if attempt > 1 else 0.5,
+                point_random=point_random,
+                swipe_duration=retry_swipe_duration if attempt > 1 else base_swipe_duration,
+                name=f'{drag_name_prefix}_{set_index}_ATTEMPT_{attempt}',
+            )
+            if self._wait_chess_action_state(lambda: not self._board_set_has_shikigami(set_index)):
+                if for_deploy:
+                    logger.debug(
+                        f'Chess system card recalled for deployment: '
+                        f'set={set_index}, attempt={attempt}'
+                    )
+                else:
+                    logger.debug(
+                        'Chess board recall confirmed by jade marker: '
+                        f'set={set_index}, attempt={attempt}/{self.ACTION_ICON_MAX_ATTEMPTS}'
+                    )
+                return 'recalled'
+            if self._handle_goldfish_after_board_action_failure(set_index, action=action):
+                self.screenshot()
+                source_still_occupied = self._board_set_has_shikigami(set_index)
+                if not source_still_occupied:
+                    if for_deploy:
+                        logger.info(f'Chess failed recall source cleared after moving goldfish: set={set_index}')
+                    else:
+                        logger.info(
+                            'Continue Chess board recall after handling goldfish: '
+                            f'set={set_index}, source_occupied={source_still_occupied}'
+                        )
+                    return 'goldfish_cleared'
+                if set_index == self._arakawa_goldfish_target_position():
+                    if for_deploy:
+                        logger.info(
+                            'Keep Chess goldfish at assigned position during '
+                            f'system recall: set={set_index}'
+                        )
+                    else:
+                        logger.info(
+                            'Continue Chess board recall after handling goldfish: '
+                            f'set={set_index}, source_occupied={source_still_occupied}'
+                        )
+                    return 'goldfish_kept'
+                logger.info(
+                    'Chess failed recall source remains occupied after goldfish swap; '
+                    f'continue original recall: set={set_index}'
+                )
+                continue
+            logger.warning(
+                f'{did_not_clear_msg}: set={set_index}, '
+                f'attempt={attempt}/{self.ACTION_ICON_MAX_ATTEMPTS}, '
+                f'timeout={self.ACTION_ICON_WAIT_TIMEOUT:.0f}s'
+            )
+        raise GameStuckError(fail_error_msg)
 
     def _recall_one_system_board_card(
         self,
@@ -2046,90 +2082,31 @@ class ChessHandOperationsMixin:
             if not self._board_set_has_shikigami(set_index):
                 continue
 
-            source = self._set_position(set_index)
-            goldfish_kept_at_target = False
-            for attempt in range(1, self.ACTION_ICON_MAX_ATTEMPTS + 1):
-                drag_source = (
-                    source
-                    if attempt == 1
-                    else (source[0], source[1] - 14)
-                )
-                Press_and_Drag(
-                    self.device,
-                    p1=drag_source,
-                    p2=hand_target,
-                    hold_duration=0.6 if attempt > 1 else 0.5,
-                    point_random=(-2, -2, 2, 2),
-                    swipe_duration=0.5,
-                    name=(
-                        f'CHESS_FREE_SYSTEM_SET_{set_index}'
-                        f'_ATTEMPT_{attempt}'
-                    ),
-                )
-                if self._wait_chess_action_state(
-                    lambda: not self._board_set_has_shikigami(set_index)
-                ):
-                    tracked_names = set(
-                        getattr(self, '_board_lineup_names', set())
-                    )
-                    self._board_lineup_names = {
-                        name
-                        for name in tracked_names
-                        if getattr(
-                            self,
-                            '_board_actual_positions',
-                            {},
-                        ).get(
-                            name,
-                            self.shikigami_deploy_positions.get(name),
-                        )
-                        != set_index
-                    }
-                    logger.debug(
-                        f'Chess system card recalled for deployment: '
-                        f'set={set_index}, attempt={attempt}'
-                    )
-                    return set_index
-                if self._handle_goldfish_after_board_action_failure(
-                    set_index,
-                    action='recall_for_deploy',
-                ):
-                    self.screenshot()
-                    source_still_occupied = self._board_set_has_shikigami(
-                        set_index
-                    )
-                    if not source_still_occupied:
-                        logger.info(
-                            'Chess failed recall source cleared after moving '
-                            f'goldfish: set={set_index}'
-                        )
-                        return set_index
-                    if set_index == self._arakawa_goldfish_target_position():
-                        goldfish_kept_at_target = True
-                        logger.info(
-                            'Keep Chess goldfish at assigned position during '
-                            f'system recall: set={set_index}'
-                        )
-                        break
-                    logger.info(
-                        'Chess failed recall source remains occupied after '
-                        'goldfish swap; continue original recall: '
-                        f'set={set_index}'
-                    )
-                    continue
-                logger.warning(
-                    'Chess system card recall did not clear jade marker: '
-                    f'set={set_index}, '
-                    f'attempt={attempt}/{self.ACTION_ICON_MAX_ATTEMPTS}, '
-                    f'timeout={self.ACTION_ICON_WAIT_TIMEOUT:.0f}s'
-                )
-            else:
-                raise GameStuckError(
-                    'Chess: failed to recall occupied system card at '
-                    f'set {set_index} after 3 attempts'
-                )
-            if goldfish_kept_at_target:
-                continue
+            outcome = self._recall_board_slot_with_retry(
+                set_index,
+                hand_target,
+                action='recall_for_deploy',
+                point_random=(-2, -2, 2, 2),
+                drag_name_prefix='CHESS_FREE_SYSTEM_SET',
+                base_swipe_duration=0.5,
+                retry_swipe_duration=0.5,
+                fail_error_msg=f'Chess: failed to recall occupied system card at set {set_index} after 3 attempts',
+                did_not_clear_msg='Chess system card recall did not clear jade marker',
+                for_deploy=True,
+            )
+            if outcome == 'recalled':
+                tracked_names = set(getattr(self, '_board_lineup_names', set()))
+                self._board_lineup_names = {
+                    name
+                    for name in tracked_names
+                    if getattr(self, '_board_actual_positions', {}).get(
+                        name,
+                        self.shikigami_deploy_positions.get(name),
+                    ) != set_index
+                }
+                return set_index
+            if outcome == 'goldfish_cleared':
+                return set_index
         return None
 
     def recall_all_board_cards(self) -> bool:
@@ -2203,76 +2180,19 @@ class ChessHandOperationsMixin:
                     'jade marker is not detected'
                 )
                 continue
-            source = self._set_position(set_index)
-            goldfish_handled = False
-            for attempt in range(1, self.ACTION_ICON_MAX_ATTEMPTS + 1):
-                drag_source = (
-                    source
-                    if attempt == 1
-                    else (source[0], source[1] - 14)
-                )
-                Press_and_Drag(
-                    self.device,
-                    p1=drag_source,
-                    p2=hand_target,
-                    hold_duration=0.6 if attempt > 1 else 0.5,
-                    point_random=(-3, -3, 3, 3),
-                    swipe_duration=0.5 if attempt > 1 else 0.45,
-                    name=(
-                        f'CHESS_RECALL_SET_{set_index}'
-                        f'_ATTEMPT_{attempt}'
-                    ),
-                )
-                if self._wait_chess_action_state(
-                    lambda: not self._board_set_has_shikigami(set_index)
-                ):
-                    logger.debug(
-                        'Chess board recall confirmed by jade marker: '
-                        f'set={set_index}, '
-                        f'attempt={attempt}/'
-                        f'{self.ACTION_ICON_MAX_ATTEMPTS}'
-                    )
-                    count = self._read_shikigami_count()
-                    break
-                if self._handle_goldfish_after_board_action_failure(
-                    set_index,
-                    action='recall_all',
-                ):
-                    self.screenshot()
-                    source_still_occupied = self._board_set_has_shikigami(
-                        set_index
-                    )
-                    if (
-                        not source_still_occupied
-                        or set_index
-                        == self._arakawa_goldfish_target_position()
-                    ):
-                        goldfish_handled = True
-                        logger.info(
-                            'Continue Chess board recall after handling '
-                            f'goldfish: set={set_index}, '
-                            f'source_occupied={source_still_occupied}'
-                        )
-                        break
-                    logger.info(
-                        'Chess board recall source remains occupied after '
-                        'goldfish swap; retry original recall: '
-                        f'set={set_index}'
-                    )
-                    continue
-                logger.warning(
-                    'Chess board recall jade marker still visible: '
-                    f'set={set_index}, '
-                    f'attempt={attempt}/{self.ACTION_ICON_MAX_ATTEMPTS}, '
-                    f'timeout={self.ACTION_ICON_WAIT_TIMEOUT:.0f}s'
-                )
-            else:
-                raise GameStuckError(
-                    'Chess: board recall failed at '
-                    f'set {set_index} after 3 attempts'
-                )
-            if goldfish_handled:
-                count = self._read_shikigami_count()
+            self._recall_board_slot_with_retry(
+                set_index,
+                hand_target,
+                action='recall_all',
+                point_random=(-3, -3, 3, 3),
+                drag_name_prefix='CHESS_RECALL_SET',
+                base_swipe_duration=0.45,
+                retry_swipe_duration=0.5,
+                fail_error_msg=f'Chess: board recall failed at set {set_index} after 3 attempts',
+                did_not_clear_msg='Chess board recall jade marker still visible',
+                for_deploy=False,
+            )
+            count = self._read_shikigami_count()
 
         self.screenshot()
         count = self._read_shikigami_count()

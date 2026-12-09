@@ -103,13 +103,7 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RyouToppaAssets):
         self.medal_grid = ImageGrid([RealmRaidAssets.I_MEDAL_5, RealmRaidAssets.I_MEDAL_4, RealmRaidAssets.I_MEDAL_3,
                                      RealmRaidAssets.I_MEDAL_2, RealmRaidAssets.I_MEDAL_1, RealmRaidAssets.I_MEDAL_0])
 
-        if ryou_config.switch_soul_config.enable:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul(ryou_config.switch_soul_config.switch_group_team)
-
-        if ryou_config.switch_soul_config.enable_switch_by_name:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul_by_name(ryou_config.switch_soul_config.group_name, ryou_config.switch_soul_config.team_name)
+        self.switch_soul_by_config(ryou_config.switch_soul_config)
 
         self.goto_page(page_kekkai_toppa)
         time.sleep(1)
@@ -290,8 +284,12 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RyouToppaAssets):
         rcl = area_map[index].get("rule_click")
         # 塔塔开！
         click_failure_count = 0
+        attack_timer = Timer(25).start()
         self.device.click_record_clear()
         while True:
+            if attack_timer.reached():
+                logger.warning("Attack area timeout, check your click position")
+                return False
             self.screenshot()
             if self.is_in_battle(False):
                 logger.info("Start attach area [%s]" % str(index + 1))

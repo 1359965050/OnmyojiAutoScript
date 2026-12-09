@@ -31,12 +31,7 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, DemonRetreatAssets, AbyssSha
             logger.warning("Demon retreat is not available now")
             self.set_next_run(task='DemonRetreat', server=False, target=self.get_next_dt(datetime.now()))
             raise TaskEnd
-        if cfg.switch_soul_config.enable:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul(cfg.switch_soul_config.switch_group_team)
-        if cfg.switch_soul_config.enable_switch_by_name:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul_by_name(cfg.switch_soul_config.group_name, cfg.switch_soul_config.team_name)
+        self.switch_soul_by_config(cfg.switch_soul_config)
 
         # 进入妖怪退治
         if not self.goto_demon_retreat():

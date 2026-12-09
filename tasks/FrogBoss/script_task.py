@@ -167,13 +167,6 @@ class ScriptTask(RightActivity, FrogBossAssets, GeneralBattleAssets):
             result = True
         return result
 
-    def get_bilibili(self) -> RuleImage:
-        """
-        获取博主的策略选择
-        :return:
-        """
-        pass
-
     def get_dashen(self, count_left, count_right) -> RuleImage:
         """
         获取博主的策略选择，整合多个博主的投注策略，并返回最终的下注建议

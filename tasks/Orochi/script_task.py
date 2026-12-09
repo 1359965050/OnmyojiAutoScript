@@ -106,29 +106,9 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralBuff, GeneralRoom, GameUi,
         raise TaskEnd
 
     def switch_orochi_souls(self):
-        # 御魂切换方式一
-        if self.config.orochi.switch_soul.enable:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul(self.config.orochi.switch_soul.switch_group_team)
-
-        # 御魂切换方式二
-        if self.config.orochi.switch_soul.enable_switch_by_name:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul_by_name(self.config.orochi.switch_soul.group_name,
-                                         self.config.orochi.switch_soul.team_name)
+        self.switch_soul_by_config(self.config.orochi.switch_soul)
         # 根据选层切换御魂
         self.orochi_switch_soul()
-
-    def check_layer(self, layer: str) -> bool:
-        """
-        检查挑战的层数, 并选中挑战的层
-        :return:
-        """
-        pos = self.list_find(self.L_LAYER_LIST, layer)
-        if pos:
-            self.device.click(x=pos[0], y=pos[1], control_name=f'LAYER_{layer}')
-            return True
-        return False
 
     def run_leader(self):
         logger.info('Start run leader')
@@ -419,15 +399,6 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralBuff, GeneralRoom, GameUi,
         if not success:
             return False
         return True
-
-    def is_room_dead(self) -> bool:
-        # 如果在探索界面或者是出现在组队界面，那就是可能房间死了
-        sleep(0.5)
-        if self.appear(self.I_MATCHING) or self.appear(self.I_CHECK_EXPLORATION):
-            sleep(0.5)
-            if self.appear(self.I_MATCHING) or self.appear(self.I_CHECK_EXPLORATION):
-                return True
-        return False
 
     def orochi_switch_soul(self) -> None:
         # 判断是否开启根据选层切换御魂

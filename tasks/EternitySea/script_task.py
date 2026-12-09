@@ -227,15 +227,6 @@ class ScriptTask(GeneralBattle, GeneralRoom, GeneralInvite, GameUi, SwitchSoul, 
         self.exit_room()
         return True
 
-    def is_room_dead(self) -> bool:
-        # 如果在探索界面或者是出现在组队界面，那就是可能房间死了
-        sleep(0.5)
-        if self.appear(self.I_MATCHING) or self.appear(self.I_CHECK_EXPLORATION):
-            sleep(0.5)
-            if self.appear(self.I_MATCHING) or self.appear(self.I_CHECK_EXPLORATION):
-                return True
-        return False
-
     def _enter_eternity_sea(self) -> bool:
         logger.info("Enter eternity_sea")
         enter_timer = Timer(20).start()
@@ -253,25 +244,8 @@ class ScriptTask(GeneralBattle, GeneralRoom, GeneralInvite, GameUi, SwitchSoul, 
                 continue
         return False
 
-    def check_layer(self, layer: str) -> bool:
-        """
-        检查挑战的层数, 并选中挑战的层
-        :return:
-        """
-        pos = self.list_find(self.L_LAYER_LIST, layer)
-        if pos:
-            self.device.click(x=pos[0], y=pos[1])
-            return True
-        return False
-
     def _two_teams_switch_sous(self, config):
-        if config.enable:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul(config.switch_group_team)
-
-        if config.enable_switch_by_name:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul_by_name(config.group_name, config.team_name)
+        self.switch_soul_by_config(config)
 
     def _member_general_battle_config(self) -> GeneralBattleConfig:
         return self._task_config.general_battle_config.model_copy(update={"preset_enable": False})

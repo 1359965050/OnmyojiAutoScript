@@ -117,11 +117,7 @@ class ScriptTask(GameUi, ReplaceShikigami, KekkaiUtilizeAssets):
             self.utilize_add_count += 1
             if self.utilize_add_count >= 5:
                 if not self.utilize_found_eligible_card:
-                    target_name = {
-                        UtilizeRule.TAIKO: '太鼓',
-                        UtilizeRule.FISH: '斗鱼',
-                        UtilizeRule.DEFAULT: '太鼓或斗鱼',
-                    }.get(con.utilize_rule, '目标结界卡')
+                    target_name = self._rule_target_name(con.utilize_rule)
                     message = (
                         f'未检测到四星及以上{target_name}, '
                         '5分钟后再次执行蹭卡'
@@ -237,7 +233,6 @@ class ScriptTask(GameUi, ReplaceShikigami, KekkaiUtilizeAssets):
                 continue
             if any(harvest_dict.values()) and not self.appear(self.I_UI_REWARD):
                 return True
-        return False
 
     def guild_lottery(self):
         """寮抽奖"""
@@ -551,11 +546,7 @@ class ScriptTask(GameUi, ReplaceShikigami, KekkaiUtilizeAssets):
             if self.utilize_lazy_mode_active
             else '同区和跨区'
         )
-        target_name = {
-            UtilizeRule.TAIKO: '太鼓',
-            UtilizeRule.FISH: '斗鱼',
-            UtilizeRule.DEFAULT: '太鼓或斗鱼',
-        }.get(rule, '目标结界卡')
+        target_name = self._rule_target_name(rule)
         if self.utilize_threshold_filtered:
             message = (
                 f'{scan_scope}最优卡收益低于最低收益阈值，'
@@ -680,6 +671,81 @@ class ScriptTask(GameUi, ReplaceShikigami, KekkaiUtilizeAssets):
         self.utilize_entered_failed_count = 0
         return True
 
+    _UTILIZE_RULE_NAMES = {
+        UtilizeRule.TAIKO: '太鼓',
+        UtilizeRule.FISH: '斗鱼',
+        UtilizeRule.DEFAULT: '太鼓或斗鱼',
+    }
+
+    def _rule_target_name(self, rule=None) -> str:
+        if rule is None:
+            rule = self.config.kekkai_utilize.utilize_config.utilize_rule
+        return self._UTILIZE_RULE_NAMES.get(rule, '目标结界卡')
+
+    def _rule_accepts_card_type(self, card_type: str) -> bool:
+        rule = self.config.kekkai_utilize.utilize_config.utilize_rule
+        if rule == UtilizeRule.TAIKO:
+            return card_type == '太鼓'
+        if rule == UtilizeRule.FISH:
+            return card_type == '斗鱼'
+        if rule == UtilizeRule.DEFAULT:
+            return card_type in ('太鼓', '斗鱼')
+        logger.error('Unknown utilize rule')
+        raise ValueError('Unknown utilize rule')
+
+    def _select_card_area(self, area) -> None:
+        self.C_SELECT_CARD.roi_front = area
+        self.click(self.C_SELECT_CARD)
+        time.sleep(2)
+
+    def _scan_utilize_card_screens(
+        self,
+        targets_grid,
+        on_cards,
+        *,
+        max_swipes: int = 20,
+        consecutive_miss_limit: int = 3,
+        timeout_seconds: float = 120,
+        timeout_msg: str = '',
+        mark_scan_completed: bool = False,
+        on_miss=None,
+    ) -> tuple[bool, bool]:
+        """分屏扫描结界卡通用框架。返回 `(是否命中并停止, 是否超时)`。"""
+        timeout = Timer(timeout_seconds).start()
+        miss_count = 0
+
+        for swipe_count in range(max_swipes + 1):
+            if timeout.reached():
+                if timeout_msg:
+                    logger.warning(timeout_msg)
+                return False, True
+
+            self.screenshot()
+            raw_cards = targets_grid.find_everyone(
+                self.device.image,
+                frame_id=self.device.image_frame_id,
+            )
+            cards = self._deduplicate_card_matches(raw_cards)
+            miss_count = 0 if cards else miss_count + 1
+
+            if cards and on_cards(swipe_count, cards):
+                return True, False
+
+            if on_miss is not None:
+                on_miss(swipe_count, cards, miss_count)
+
+            if self.appear(self.I_U_EMPTY_CARD) or miss_count > consecutive_miss_limit:
+                if mark_scan_completed:
+                    self.utilize_current_group_scan_completed = True
+                return False, False
+
+            if swipe_count < max_swipes:
+                self.perform_swipe_action()
+
+        if mark_scan_completed:
+            self.utilize_current_group_scan_completed = True
+        return False, False
+
     def _lazy_card_matches_rule(
         self,
         card_class: CardClass,
@@ -696,107 +762,66 @@ class ScriptTask(GameUi, ReplaceShikigami, KekkaiUtilizeAssets):
             return False
         if maximum_star is not None and star > maximum_star:
             return False
-        rule = self.config.kekkai_utilize.utilize_config.utilize_rule
-        if rule == UtilizeRule.TAIKO:
-            return card_type == '太鼓'
-        if rule == UtilizeRule.FISH:
-            return card_type == '斗鱼'
-        if rule == UtilizeRule.DEFAULT:
-            return card_type in ('太鼓', '斗鱼')
-        logger.error('Unknown utilize rule')
-        raise ValueError('Unknown utilize rule')
+        return self._rule_accepts_card_type(card_type)
 
     def _select_lazy_resource_card(
         self,
         friend: SelectFriendList,
     ) -> bool | None:
         """怠惰模式：先找五星；确认没有后复位并选当前分组首张四星。"""
-        max_swipes = 20
-        consecutive_miss_limit = 3
-        timeout = Timer(120).start()
-        miss_count = 0
         found_four_star = False
         self.utilize_current_group_has_eligible_card = False
         self.utilize_current_group_scan_completed = False
 
-        logger.hr('怠惰模式快速选择结界卡', 2)
-        for swipe_count in range(max_swipes + 1):
-            if timeout.reached():
-                logger.warning('怠惰模式扫描超时，不能确认当前分组无可用卡')
-                return False
-
-            self.screenshot()
-            raw_cards = self.lazy_scan_targets.find_everyone(
-                self.device.image,
-                frame_id=self.device.image_frame_id,
-            )
-            cards = self._deduplicate_card_matches(raw_cards)
+        def _on_cards(swipe_count: int, cards) -> bool:
+            nonlocal found_four_star
             eligible_cards = []
-            if cards:
-                for card in cards:
-                    target, _, _, _ = card
-                    card_class = target_to_card_class(target)
-                    if self._lazy_card_matches_rule(
-                        card_class,
-                        minimum_star=4,
-                        maximum_star=4,
-                    ):
-                        found_four_star = True
-                        self.utilize_found_eligible_card = True
-                        self.utilize_current_group_has_eligible_card = True
-                    if self._lazy_card_matches_rule(
-                        card_class,
-                        minimum_star=5,
-                    ):
-                        eligible_cards.append(card)
-
-            if eligible_cards:
-                self.utilize_found_eligible_card = True
-                self.utilize_current_group_has_eligible_card = True
-                target, _, area, _ = eligible_cards[0]
+            for card in cards:
+                target, _, _, _ = card
                 card_class = target_to_card_class(target)
-                card_type, star, _ = self.CARD_TIER_INFO[card_class]
-                self.C_SELECT_CARD.roi_front = area
-                self.click(self.C_SELECT_CARD)
-                time.sleep(2)
-                logger.info(
-                    f'怠惰模式已选择首个符合策略的{star}星{card_type}: '
-                    f'swipe={swipe_count}, area={area}'
-                )
-                return True
-
-            # 当前屏即使只有四星卡或另一策略资源卡，也说明仍位于
-            # 有效卡区域，需要继续向下寻找，不能计入连续空屏。
-            miss_count = 0 if cards else miss_count + 1
+                if self._lazy_card_matches_rule(card_class, minimum_star=4, maximum_star=4):
+                    found_four_star = True
+                    self.utilize_found_eligible_card = True
+                    self.utilize_current_group_has_eligible_card = True
+                if self._lazy_card_matches_rule(card_class, minimum_star=5):
+                    eligible_cards.append(card)
+            if not eligible_cards:
+                return False
+            self.utilize_found_eligible_card = True
+            self.utilize_current_group_has_eligible_card = True
+            target, _, area, _ = eligible_cards[0]
+            card_type, star, _ = self.CARD_TIER_INFO[target_to_card_class(target)]
+            self._select_card_area(area)
             logger.info(
-                f'怠惰模式第{swipe_count}屏未发现当前策略五星以上结界卡'
+                f'怠惰模式已选择首个符合策略的{star}星{card_type}: '
+                f'swipe={swipe_count}, area={area}'
             )
+            return True
+
+        def _on_miss(swipe_count: int, _cards, miss_count: int) -> None:
+            logger.info(f'怠惰模式第{swipe_count}屏未发现当前策略五星以上结界卡')
             if self.appear(self.I_U_EMPTY_CARD):
                 logger.info('怠惰模式已到达好友列表空卡区域')
-                self.utilize_current_group_scan_completed = True
-                break
-            if miss_count > consecutive_miss_limit:
-                logger.info(
-                    f'怠惰模式连续{miss_count}屏没有四星以上资源卡候选，'
-                    '结束当前分组扫描'
-                )
-                self.utilize_current_group_scan_completed = True
-                break
-            self.perform_swipe_action()
-        else:
-            self.utilize_current_group_scan_completed = True
-            logger.info(
-                f'怠惰模式已按最大滑动次数{max_swipes}完成当前分组扫描'
-            )
+            elif miss_count > 3:
+                logger.info(f'怠惰模式连续{miss_count}屏没有四星以上资源卡候选，结束当前分组扫描')
 
+        logger.hr('怠惰模式快速选择结界卡', 2)
+        matched, timed_out = self._scan_utilize_card_screens(
+            self.lazy_scan_targets,
+            _on_cards,
+            timeout_msg='怠惰模式扫描超时，不能确认当前分组无可用卡',
+            mark_scan_completed=True,
+            on_miss=_on_miss,
+        )
+        if timed_out:
+            return False
+        if matched:
+            return True
         if not found_four_star:
             logger.info('当前优先分组没有符合策略的五星或四星结界卡')
             return None
 
-        logger.info(
-            '当前优先分组已确认没有五星以上目标，'
-            '复位列表并回退选择四星卡'
-        )
+        logger.info('当前优先分组已确认没有五星以上目标，复位列表并回退选择四星卡')
         self._reset_utilize_friend_list(friend)
         if self._locate_lazy_four_star_card():
             return True
@@ -805,53 +830,27 @@ class ScriptTask(GameUi, ReplaceShikigami, KekkaiUtilizeAssets):
 
     def _locate_lazy_four_star_card(self) -> bool:
         """从当前好友分组顶部选择首张符合怠惰策略的四星卡。"""
-        max_swipes = 20
-        consecutive_miss_limit = 3
-        timeout = Timer(120).start()
-        miss_count = 0
+        def _on_cards(swipe_count: int, cards) -> bool:
+            for target, _, area, _ in cards:
+                card_class = target_to_card_class(target)
+                if not self._lazy_card_matches_rule(card_class, minimum_star=4, maximum_star=4):
+                    continue
+                card_type, star, _ = self.CARD_TIER_INFO[card_class]
+                self._select_card_area(area)
+                logger.info(
+                    f'怠惰模式已回退选择{star}星{card_type}: '
+                    f'swipe={swipe_count}, area={area}'
+                )
+                return True
+            return False
 
         logger.hr('怠惰模式回退选择四星结界卡', 2)
-        for swipe_count in range(max_swipes + 1):
-            if timeout.reached():
-                logger.warning('怠惰模式重新定位四星卡超时')
-                return False
-
-            self.screenshot()
-            raw_cards = self.lazy_scan_targets.find_everyone(
-                self.device.image,
-                frame_id=self.device.image_frame_id,
-            )
-            cards = self._deduplicate_card_matches(raw_cards)
-            if cards:
-                for target, _, area, _ in cards:
-                    card_class = target_to_card_class(target)
-                    if not self._lazy_card_matches_rule(
-                        card_class,
-                        minimum_star=4,
-                        maximum_star=4,
-                    ):
-                        continue
-                    card_type, star, _ = self.CARD_TIER_INFO[card_class]
-                    self.C_SELECT_CARD.roi_front = area
-                    self.click(self.C_SELECT_CARD)
-                    time.sleep(2)
-                    logger.info(
-                        f'怠惰模式已回退选择{star}星{card_type}: '
-                        f'swipe={swipe_count}, area={area}'
-                    )
-                    return True
-                miss_count = 0
-            else:
-                miss_count += 1
-
-            if (
-                self.appear(self.I_U_EMPTY_CARD)
-                or miss_count > consecutive_miss_limit
-            ):
-                return False
-            self.perform_swipe_action()
-
-        return False
+        matched, _ = self._scan_utilize_card_screens(
+            self.lazy_scan_targets,
+            _on_cards,
+            timeout_msg='怠惰模式重新定位四星卡超时',
+        )
+        return matched
 
     def _select_optimal_resource_card(
         self,
@@ -935,64 +934,30 @@ class ScriptTask(GameUi, ReplaceShikigami, KekkaiUtilizeAssets):
         best_card_value: int,
     ) -> bool:
         """从列表顶部重新找到并保留浏览阶段记录的最优卡。"""
-        max_swipes = 20
-        consecutive_miss_limit = 3
-        timeout = Timer(120).start()
-        miss_count = 0
-
-        logger.info(
-            f'开始重新定位最优结界卡: {best_card_type}@{best_card_value}'
-        )
-        for swipe_count in range(max_swipes + 1):
-            if timeout.reached():
-                logger.warning('重新定位最优结界卡超时')
-                return False
-
-            self.screenshot()
-            raw_cards = self.order_targets.find_everyone(
-                self.device.image,
-                frame_id=self.device.image_frame_id,
-            )
-            cards = self._deduplicate_card_matches(raw_cards)
-            if not cards:
-                miss_count += 1
-                if (
-                    miss_count > consecutive_miss_limit
-                    or self.appear(self.I_U_EMPTY_CARD)
-                ):
-                    return False
-                self.perform_swipe_action()
-                continue
-
-            miss_count = 0
+        def _on_cards(_swipe_count: int, cards) -> bool:
             for target, _, area, _ in cards:
-                tier_info = self.CARD_TIER_INFO.get(
-                    target_to_card_class(target)
-                )
+                tier_info = self.CARD_TIER_INFO.get(target_to_card_class(target))
                 if tier_info and tier_info[0] != best_card_type:
                     continue
 
-                self.C_SELECT_CARD.roi_front = area
-                self.click(self.C_SELECT_CARD)
-                time.sleep(2)
+                self._select_card_area(area)
                 card_type, card_value = self.check_card_num()
                 logger.info(
                     '重新定位候选: '
                     f'{card_type}@{card_value}, '
                     f'target={best_card_type}@{best_card_value}'
                 )
-                if (
-                    card_type == best_card_type
-                    and card_value == best_card_value
-                ):
+                if card_type == best_card_type and card_value == best_card_value:
                     return True
+            return False
 
-            if self.appear(self.I_U_EMPTY_CARD):
-                return False
-            self.perform_swipe_action()
-
-        logger.warning(f'重新定位达到最大滑动次数{max_swipes}')
-        return False
+        logger.info(f'开始重新定位最优结界卡: {best_card_type}@{best_card_value}')
+        matched, _ = self._scan_utilize_card_screens(
+            self.order_targets,
+            _on_cards,
+            timeout_msg='重新定位最优结界卡超时',
+        )
+        return matched
 
     def _is_strategy_maximum_reward(
         self,
@@ -1003,76 +968,29 @@ class ScriptTask(GameUi, ReplaceShikigami, KekkaiUtilizeAssets):
         maximum = self.STRATEGY_MAX_REWARDS.get(card_type)
         if maximum is None or card_value < maximum:
             return False
-
-        rule = self.config.kekkai_utilize.utilize_config.utilize_rule
-        if rule == UtilizeRule.TAIKO:
-            return card_type == '太鼓'
-        if rule == UtilizeRule.FISH:
-            return card_type == '斗鱼'
-        if rule == UtilizeRule.DEFAULT:
-            return card_type in ('太鼓', '斗鱼')
-        logger.error('Unknown utilize rule')
-        raise ValueError('Unknown utilize rule')
+        return self._rule_accepts_card_type(card_type)
 
     def _current_select_best(self) -> bool:
         """浏览好友列表、记录奖励，并保留当前选中的最佳结界卡。"""
-        # ============== 配置常量 ==============#
         RESOURCE_CONFIG = {
             '斗鱼': {'record_attr': 'ap_max_num'},
-            '太鼓': {'record_attr': 'jade_max_num'}
+            '太鼓': {'record_attr': 'jade_max_num'},
         }
-        MAX_SWIPES = 20  # 最大滑动次数
-        CONSEC_MISS = 3  # 允许连续无卡次数
-        TIMEOUT = 120  # 操作超时(秒)
-
-        # ============== 初始化阶段 ==============#
-        logger.info('启动结界卡浏览选择')
-        timer = Timer(TIMEOUT).start()
-        miss_count = 0  # 连续无卡计数器
         maxed_card_classes: set[CardClass] = set()
-        # 每种资源已经实际打开并确认过奖励的最高星级。更低星级的
-        # 理论上限不会超过更高星级，因此后续无需再打开确认；同星级
-        # 仍由 maxed_card_classes 判断是否已经达到该档最高奖励。
         confirmed_highest_stars: dict[str, int] = {}
 
-        # ============== 主滑动循环 ==============#
-        for swipe_count in range(MAX_SWIPES + 1):
-            # 超时检测
-            if timer.reached():
-                logger.warning('⏰ 操作超时，终止流程')
-                return False
-
-            # ------ 步骤1: 截图识别结界卡 ------#
-            self.screenshot()
-            raw_cards = self.order_targets.find_everyone(
-                self.device.image,
-                frame_id=self.device.image_frame_id,
-            )
-            cards = self._deduplicate_card_matches(raw_cards)
-
-            # 处理无卡情况
+        def _on_miss(swipe_count: int, cards, miss_count: int) -> None:
             if not cards:
-                miss_count += 1
                 logger.info(f'第{swipe_count}次滑动 | 未检测到结界卡' if swipe_count > 0 else '初始界面 | 未检测到结界卡')
-                # 游戏会优先排列有结界卡的好友，连续未命中或出现空卡时
-                # 即可视为当前分组已扫描完成。
-                if miss_count > CONSEC_MISS or self.appear(self.I_U_EMPTY_CARD):
-                    logger.warning(
-                        f'⚠️ 连续{miss_count}次未检测到目标结界卡，终止当前分组扫描'
-                    )
-                    self.utilize_current_group_scan_completed = True
-                    return False
-                # 执行滑动操作
-                self.perform_swipe_action()
-                continue
+                if miss_count > 3 or self.appear(self.I_U_EMPTY_CARD):
+                    logger.warning(f'⚠️ 连续{miss_count}次未检测到目标结界卡，终止当前分组扫描')
+            elif self.appear(self.I_U_EMPTY_CARD):
+                logger.info('Empty card already appeared, exit explore')
 
-            miss_count = 0  # 重置无卡计数器
-
-            # ------ 步骤2: 处理识别到的结界卡 ------
+        def _on_cards(swipe_count: int, cards) -> bool:
             cards_list = [target for target, _, _, _ in cards]
             logger.info((f'第{swipe_count}次滑动' if swipe_count > 0 else '初始界面') + f' | 检测到结界卡：{cards_list}')
 
-            # 遍历所有结界卡（已按位置排序）
             for target, _, area, _ in cards:
                 card_class = target_to_card_class(target)
                 tier_info = self.CARD_TIER_INFO.get(card_class)
@@ -1090,10 +1008,7 @@ class ScriptTask(GameUi, ReplaceShikigami, KekkaiUtilizeAssets):
 
                 if tier_info:
                     card_type, star, _ = tier_info
-                    confirmed_star = confirmed_highest_stars.get(
-                        card_type,
-                        0,
-                    )
+                    confirmed_star = confirmed_highest_stars.get(card_type, 0)
                     if star < confirmed_star:
                         logger.info(
                             f'⏭️ 已确认{confirmed_star}星{card_type}奖励，'
@@ -1101,15 +1016,8 @@ class ScriptTask(GameUi, ReplaceShikigami, KekkaiUtilizeAssets):
                         )
                         continue
 
-                # 设置点击区域并获取结界卡详情
-                self.C_SELECT_CARD.roi_front = area
-                self.click(self.C_SELECT_CARD)
-                time.sleep(2)  # 等待结界卡详情加载
-
-                # 解析结界卡类型和数值
+                self._select_card_area(area)
                 card_type, card_value = self.check_card_num()
-
-                # 跳过无效结界卡（类型未知或数值异常）
                 if card_type == 'unknown' or card_value <= 0 or card_type not in RESOURCE_CONFIG:
                     logger.info(f'⏭️ 跳过无效卡: {card_type}@{card_value}')
                     continue
@@ -1117,10 +1025,7 @@ class ScriptTask(GameUi, ReplaceShikigami, KekkaiUtilizeAssets):
                 if tier_info:
                     tier_type, star, tier_max = tier_info
                     if tier_type == card_type:
-                        previous_star = confirmed_highest_stars.get(
-                            card_type,
-                            0,
-                        )
+                        previous_star = confirmed_highest_stars.get(card_type, 0)
                         if star > previous_star:
                             confirmed_highest_stars[card_type] = star
                             logger.info(
@@ -1134,12 +1039,10 @@ class ScriptTask(GameUi, ReplaceShikigami, KekkaiUtilizeAssets):
                                 f'{card_value}（标准{tier_max}）'
                             )
 
-                # ====== 模式分支处理 ======#
                 record_attr = RESOURCE_CONFIG[card_type]['record_attr']
                 current_record = getattr(self, record_attr, 0)
                 logger.info(f'🔍 识别卡片: {card_type} | 当前值: {card_value}, 最优值: {current_record}')
 
-                # 更新最佳记录
                 if card_value > current_record:
                     logger.info(f'📈 更新记录: {card_type} | {current_record} → {card_value}')
                     setattr(self, record_attr, card_value)
@@ -1150,20 +1053,17 @@ class ScriptTask(GameUi, ReplaceShikigami, KekkaiUtilizeAssets):
                         f'{card_type}@{card_value}，保留当前选项并停止浏览'
                     )
                     return True
+            return False
 
-            if self.appear(self.I_U_EMPTY_CARD):
-                logger.info('Empty card already appeared, exit explore')
-                self.utilize_current_group_scan_completed = True
-                return False
-            # ------ 步骤3: 滑动到下一屏 ------#
-            self.perform_swipe_action()
-
-        # ============== 终止处理 ==============#
-        self.utilize_current_group_scan_completed = True
-        logger.info(
-            f'已按最大滑动次数{MAX_SWIPES}完成当前分组的有界全量扫描'
+        logger.info('启动结界卡浏览选择')
+        matched, _ = self._scan_utilize_card_screens(
+            self.order_targets,
+            _on_cards,
+            timeout_msg='⏰ 操作超时，终止流程',
+            mark_scan_completed=True,
+            on_miss=_on_miss,
         )
-        return False
+        return matched
 
     def perform_swipe_action(self):
         """统一滑动操作"""

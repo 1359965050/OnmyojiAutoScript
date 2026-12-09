@@ -67,6 +67,23 @@ class BaseExploration(GeneralBattle, GeneralRoom, GeneralInvite, ReplaceShikigam
         logger.info(f'Swipe end area diff: {diff:.2f}')
         return diff <= threshold
 
+    def is_in_exp_session(self) -> bool:
+        """检测当前是否已处于探索副本、战斗中或组队房间中"""
+        curr = self.get_current_page(skip_first_screenshot=False)
+        if curr in (
+            pages.page_exp_main,
+            pages.page_exp_entrance,
+            pages.page_battle,
+            pages.page_battle_prepare,
+            pages.page_battle_team,
+            pages.page_exp_settings,
+            pages.page_exp_exit,
+        ):
+            return True
+        if self.appear(self.I_E_SETTINGS_BUTTON) or self.appear(self.I_E_AUTO_ROTATE_ON) or self.appear(self.I_E_AUTO_ROTATE_OFF):
+            return True
+        return False
+
     def pre_process(self):
         if self._config.switch_soul_config.enable:
             self.goto_page(pages.page_shikigami_records)
@@ -92,8 +109,11 @@ class BaseExploration(GeneralBattle, GeneralRoom, GeneralInvite, ReplaceShikigam
             self.close_buff()
         self.user_status = self._config.exploration_config.user_status
         self.wait_start_time = datetime.now()  # 重置等待时间
-        # 探索页面（大地图始终处于主线/玩法 tab 之一，直接进入主线 tab）
-        self.goto_page(pages.page_mainline)
+        if self.is_in_exp_session():
+            logger.info("Already in exploration session or battle, skip goto page_mainline")
+        else:
+            # 探索页面（大地图始终处于主线/玩法 tab 之一，直接进入主线 tab）
+            self.goto_page(pages.page_mainline)
 
     def post_process(self):
         self.goto_page(pages.page_exploration)
@@ -129,7 +149,7 @@ class BaseExploration(GeneralBattle, GeneralRoom, GeneralInvite, ReplaceShikigam
                     exp_level_enum_list.append(ExplorationLevel(txt))
                 except ValueError as e:
                     logger.warning(f'convert {txt} failed')
-            sorted(exp_level_enum_list, key=lambda x: x.get_index())  # Sort by index
+            exp_level_enum_list.sort(key=lambda x: x.get_index())  # Sort by index
             # 判断当前章节有无目标章节
             result = set(text1).intersection({config_exploration_level})
             # 有则跳出检测
@@ -146,6 +166,8 @@ class BaseExploration(GeneralBattle, GeneralRoom, GeneralInvite, ReplaceShikigam
                 if config_exploration_level.get_index() < min_level.get_index():
                     self.swipe(self.S_SWIPE_LEVEL_UP)
                 elif config_exploration_level.get_index() > max_level.get_index():
+                    self.swipe(self.S_SWIPE_LEVEL_DOWN)
+                else:
                     self.swipe(self.S_SWIPE_LEVEL_DOWN)
             swipeCount += 1
             debug_info = f"Swiped {swipeCount} times, current exploration level: {text1}"

@@ -65,14 +65,8 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
             raise TaskEnd
 
         # 票数足够，现在开始进行御魂切换
-        if con.switch_soul_config.enable:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul(con.switch_soul_config.switch_group_team)
-                
-        if con.switch_soul_config.enable_switch_by_name:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul_by_name(con.switch_soul_config.group_name, con.switch_soul_config.team_name)
-            
+        self.switch_soul_by_config(con.switch_soul_config)
+
         # 切换完成后，必须返回突破页面
         self.goto_page(page_realm_raid)
 
@@ -264,36 +258,22 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
         :return:
         """
         timer = Timer(5).start()
-        if lock_team_enable:
-            while 1:
-                self.screenshot()
-                if timer.reached():
-                    logger.warning('Ensure lock team timeout, skipping lock check')
-                    return
-                if self.appear_then_click(self.I_UNLOCK, interval=1):
-                    continue
-                if self.appear_then_click(self.I_UNLOCK_2, interval=1):
-                    continue
-                if self.appear(self.I_LOCK_2, threshold=0.8):
-                    break
-                if self.appear(self.I_LOCK, threshold=0.8):
-                    break
-            logger.info(f'Click {self.I_UNLOCK.name}')
-        else:
-            while 1:
-                self.screenshot()
-                if timer.reached():
-                    logger.warning('Ensure unlock team timeout, skipping lock check')
-                    return
-                if self.appear_then_click(self.I_LOCK, interval=1):
-                    continue
-                if self.appear_then_click(self.I_LOCK_2, interval=1):
-                    continue
-                if self.appear(self.I_UNLOCK_2, threshold=0.8):
-                    break
-                if self.appear(self.I_UNLOCK, threshold=0.8):
-                    break
-            logger.info(f'Click {self.I_LOCK.name}')
+        click_rules, check_rules = (
+            ((self.I_UNLOCK, self.I_UNLOCK_2), (self.I_LOCK_2, self.I_LOCK))
+            if lock_team_enable
+            else ((self.I_LOCK, self.I_LOCK_2), (self.I_UNLOCK_2, self.I_UNLOCK))
+        )
+        timeout_msg = 'Ensure lock team timeout, skipping lock check' if lock_team_enable else 'Ensure unlock team timeout, skipping lock check'
+        while 1:
+            self.screenshot()
+            if timer.reached():
+                logger.warning(timeout_msg)
+                return
+            if any(self.appear_then_click(rule, interval=1) for rule in click_rules):
+                continue
+            if any(self.appear(rule, threshold=0.8) for rule in check_rules):
+                break
+        logger.info(f'Click {click_rules[0].name}')
 
     def is_frog(self, screenshot: bool=True) -> bool:
         """

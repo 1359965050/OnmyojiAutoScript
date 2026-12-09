@@ -52,12 +52,7 @@ class ScriptTask(GeneralBattle, SwitchSoul, GameUi, SecretAssets):
         self.check_time()
         secret: Secret = self.config.secret
         con = secret.secret_config
-        if secret.switch_soul.enable:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul(secret.switch_soul.switch_group_team)
-        if secret.switch_soul.enable_switch_by_name:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul_by_name(secret.switch_soul.group_name, secret.switch_soul.team_name)
+        self.switch_soul_by_config(secret.switch_soul)
         self.goto_page(page_secret_zones)
 
         # 进入

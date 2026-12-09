@@ -24,12 +24,7 @@ class ScriptTask(GeneralBattle, RightActivity, SwitchSoul, DyeTrialsAssets):
         cfg = self.config.dye_trials
 
         # 自动换御魂
-        if cfg.switch_soul_config.enable:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul(cfg.switch_soul_config.switch_group_team)
-        if cfg.switch_soul_config.enable_switch_by_name:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul_by_name(cfg.switch_soul_config.group_name, cfg.switch_soul_config.team_name)
+        self.switch_soul_by_config(cfg.switch_soul_config)
 
         self.goto_page(page_main)
 

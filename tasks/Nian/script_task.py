@@ -33,15 +33,7 @@ class ScriptTask(GeneralBattle, GeneralRoom, GeneralInvite, GameUi, SwitchSoul, 
             self.set_next_run(task='Nian', success=False, finish=False, target=next_run)
             raise TaskEnd('Nian')
 
-        if self.config.nian.switch_soul.enable:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul(self.config.nian.switch_soul.switch_group_team)
-
-        # 御魂切换方式二
-        if self.config.nian.switch_soul.enable_switch_by_name:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul_by_name(self.config.nian.switch_soul.group_name,
-                                         self.config.nian.switch_soul.team_name)
+        self.switch_soul_by_config(self.config.nian.switch_soul)
 
         self.goto_page(page_team)
         con = self.config.nian.nian_config

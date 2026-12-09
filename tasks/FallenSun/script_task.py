@@ -31,16 +31,7 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralBuff, GeneralRoom, GameUi,
         reward_page.recognizer = any_of(self.I_GREED_GHOST, self.I_REWARD, self.I_REWARD_GOLD)
 
     def run(self) -> bool:
-        # 御魂切换方式一
-        if self.config.fallen_sun.switch_soul.enable:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul(self.config.fallen_sun.switch_soul.switch_group_team)
-
-        # 御魂切换方式二
-        if self.config.fallen_sun.switch_soul.enable_switch_by_name:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul_by_name(self.config.fallen_sun.switch_soul.group_name,
-                                         self.config.fallen_sun.switch_soul.team_name)
+        self.switch_soul_by_config(self.config.fallen_sun.switch_soul)
 
         limit_count = self.config.fallen_sun.fallen_sun_config.limit_count
         limit_time = self.config.fallen_sun.fallen_sun_config.limit_time
@@ -80,44 +71,12 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralBuff, GeneralRoom, GameUi,
             if self.appear_then_click(self.I_FALLEN_SUN, interval=1):
                 continue
 
-    def check_layer(self, layer: str) -> bool:
-        """
-        检查挑战的层数, 并选中挑战的层
-        :return:
-        """
-        pos = self.list_find(self.L_LAYER_LIST, layer)
-        if pos:
-            self.device.click(x=pos[0], y=pos[1])
-            return True
-
     def check_lock(self, lock: bool = True) -> bool:
-        """
-        检查是否锁定阵容, 要求在八岐大蛇界面
-        :param lock:
-        :return:
-        """
+        """检查是否锁定阵容。"""
         logger.info('Check lock: %s', lock)
-        lock_timer = Timer(15).start()
-        if lock:
-            while 1:
-                if lock_timer.reached():
-                    logger.warning('FallenSun lock team timeout')
-                    return False
-                self.screenshot()
-                if self.appear(self.I_FALLEN_SUN_LOCK):
-                    return True
-                if self.appear_then_click(self.I_FALLEN_SUN_UNLOCK, interval=1):
-                    continue
-        else:
-            while 1:
-                if lock_timer.reached():
-                    logger.warning('FallenSun unlock team timeout')
-                    return False
-                self.screenshot()
-                if self.appear(self.I_FALLEN_SUN_UNLOCK):
-                    return True
-                if self.appear_then_click(self.I_FALLEN_SUN_LOCK, interval=1):
-                    continue
+        super().check_lock(lock, self.I_FALLEN_SUN_LOCK, self.I_FALLEN_SUN_UNLOCK)
+        target = self.I_FALLEN_SUN_LOCK if lock else self.I_FALLEN_SUN_UNLOCK
+        return self.appear(target)
 
     def run_leader(self):
         logger.info('Start run leader')

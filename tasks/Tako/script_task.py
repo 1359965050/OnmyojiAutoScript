@@ -21,14 +21,7 @@ class ScriptTask(GeneralBattle, GeneralRoom, GeneralInvite, GameUi, SwitchSoul):
 
     def run(self):
         conf = self.config.tako
-        if conf.switch_soul.enable:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul(conf.switch_soul.switch_group_team)
-
-        if conf.switch_soul.enable_switch_by_name:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul_by_name(conf.switch_soul.group_name,
-                                         conf.switch_soul.team_name)
+        self.switch_soul_by_config(conf.switch_soul)
         # 加成
         conf_buff = conf.tako_config
         if conf_buff.enable:

@@ -257,13 +257,7 @@ class ScriptTask(ManualClaimMixin):
         raise RuntimeError('模拟器未提供Root权限')
 
     def _get_app_pid(self):
-        try:
-            output = self._adb_shell(['pidof', GL_PACKAGE])
-            if output:
-                return int(output.split()[0])
-        except Exception as e:
-            logger.warning(f'获取PID失败: {e}')
-        return None
+        return self._pidof(GL_PACKAGE)
 
     def _launch_app(self):
         """启动大神APP。如果已在运行则直接返回PID，不会force-stop。"""
@@ -588,36 +582,56 @@ class ScriptTask(ManualClaimMixin):
         except (BrokenPipeError, OSError):
             return False
 
-        got_ready = False
+        lines, _ = self._read_frida_repl_lines(
+            proc,
+            timeout=timeout,
+            max_lines=1000,
+            timeout_level='debug',
+            log_label='Frida REPL ping',
+        )
+        return any(marker in line for line in lines)
+
+    def _read_frida_repl_lines(
+        self,
+        proc,
+        *,
+        timeout: float,
+        max_lines: int,
+        timeout_level: str = 'warning',
+        log_label: str = 'Frida REPL',
+    ) -> tuple[list[str], bool]:
+        """读取常驻 Frida REPL stdout 直到 `__DONE__` 或超时，跳过回显行。"""
+        output_lines: list[str] = []
         timed_out = threading.Event()
 
         def _read():
-            nonlocal got_ready
             try:
-                for _ in range(1000):
+                for _ in range(max_lines):
                     if timed_out.is_set():
                         break
                     raw = proc.stdout.readline()
                     if not raw:
                         break
-                    line = raw.decode('utf-8', errors='ignore').strip()
+                    line_decoded = raw.decode('utf-8', errors='ignore').rstrip('\r\n')
                     # 跳过 REPL 回显行（包含 ]-> ），避免 JS 代码中的标记被误判
-                    if ']->' in line:
+                    if ']->' in line_decoded:
                         continue
-                    if marker in line:
-                        got_ready = True
-                    if '__DONE__' in line:
+                    if '__DONE__' in line_decoded:
                         break
+                    if line_decoded.strip():
+                        output_lines.append(line_decoded)
             except Exception as e:
-                logger.debug(f'Frida REPL ping 读取异常: {e}')
+                logger.debug(f'{log_label} 读取异常: {e}')
 
         reader = threading.Thread(target=_read, daemon=True)
         reader.start()
         reader.join(timeout=timeout)
-        if reader.is_alive():
+        is_timeout = reader.is_alive()
+        if is_timeout:
             timed_out.set()
-            logger.debug(f'Frida REPL ping 读取超时 ({timeout}s)')
-        return got_ready
+            log_fn = logger.debug if timeout_level == 'debug' else logger.warning
+            log_fn(f'{log_label} 读取超时 ({timeout}s)')
+        return output_lines, is_timeout
 
     def _run_frida_script(self, pid, script_content, timeout=10):
         """通过常驻 frida.exe REPL 子进程执行 JS 脚本，返回 console.log 输出。
@@ -644,37 +658,13 @@ class ScriptTask(ManualClaimMixin):
             self._frida_session = None
             return self._run_frida_script_oneshot(pid, script_content, timeout)
 
-        # 从 stdout 读取直到看到 __DONE__ 标记或超时
-        output_lines = []
-        timed_out = threading.Event()
-
-        def _read_until_done():
-            try:
-                for _ in range(5000):
-                    if timed_out.is_set():
-                        break
-                    raw = proc.stdout.readline()
-                    if not raw:
-                        break
-                    line_decoded = raw.decode('utf-8', errors='ignore').rstrip('\n').rstrip('\r')
-                    # 先过滤 REPL 回显行（包含 ]-> ），避免 JS 代码中的标记被误判
-                    if ']->' in line_decoded:
-                        continue
-                    if '__DONE__' in line_decoded:
-                        break
-                    if line_decoded.strip():
-                        output_lines.append(line_decoded)
-            except Exception as e:
-                logger.debug(f'Frida REPL 读取异常: {e}')
-
-        reader = threading.Thread(target=_read_until_done, daemon=True)
-        reader.start()
-        reader.join(timeout=timeout)
-
-        if reader.is_alive():
-            timed_out.set()
-            logger.warning(f'Frida REPL 读取超时 ({timeout}s)')
-
+        output_lines, _ = self._read_frida_repl_lines(
+            proc,
+            timeout=timeout,
+            max_lines=5000,
+            timeout_level='warning',
+            log_label='Frida REPL',
+        )
         return '\n'.join(output_lines) if output_lines else ''
 
     def _run_frida_script_oneshot(self, pid, script_content, timeout=10):
@@ -1227,27 +1217,27 @@ Java.perform(function() {
             "server": self.server,
         }
 
-        nonce = self._generate_nonce()
-        sign_headers = {
-            "GL-ClientType": GL_CLIENTTYPE,
-            "GL-DeviceId": self.gl_deviceid,
-            "GL-Nonce": nonce,
-            "GL-Token": self.gl_token,
-            "GL-Uid": self.gl_uid,
-        }
+        def _post_signed_claim():
+            nonce = self._generate_nonce()
+            sign_headers = {
+                "GL-ClientType": GL_CLIENTTYPE,
+                "GL-DeviceId": self.gl_deviceid,
+                "GL-Nonce": nonce,
+                "GL-Token": self.gl_token,
+                "GL-Uid": self.gl_uid,
+            }
+            signed_url = self._frida_sign(base_url, json.dumps(payload), sign_headers)
+            if not signed_url:
+                return None
+            resp = self.session.post(signed_url, json=payload, headers=self._build_headers(nonce), timeout=15)
+            return resp.json()
 
         logger.info(f'  正在领取: {title}...')
-        signed_url = self._frida_sign(base_url, json.dumps(payload), sign_headers)
-
-        if not signed_url:
-            logger.warning(f'  签名失败: {title}')
-            return False
-
         try:
-            headers = self._build_headers(nonce)
-            resp = self.session.post(signed_url, json=payload, headers=headers, timeout=15)
-            data = resp.json()
-
+            data = _post_signed_claim()
+            if data is None:
+                logger.warning(f'  签名失败: {title}')
+                return False
             code = data.get('code')
             msg = data.get('errmsg', '')
 
@@ -1260,14 +1250,8 @@ Java.perform(function() {
                 # Token过期，重新登录后重试
                 if self._relogin():
                     logger.info(f'  重试领取: {title}...')
-                    nonce = self._generate_nonce()
-                    sign_headers["GL-Token"] = self.gl_token
-                    sign_headers["GL-Nonce"] = nonce
-                    signed_url = self._frida_sign(base_url, json.dumps(payload), sign_headers)
-                    if signed_url:
-                        resp2 = self.session.post(signed_url, json=payload,
-                                                  headers=self._build_headers(nonce), timeout=15)
-                        data2 = resp2.json()
+                    data2 = _post_signed_claim()
+                    if data2 is not None:
                         if data2.get('code') == 200:
                             logger.info(f'  领取成功: {title}')
                             return True

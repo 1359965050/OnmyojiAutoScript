@@ -25,14 +25,7 @@ class ScriptTask(GeneralBattle, GeneralRoom, GeneralInvite, GameUi, SwitchSoul, 
     def run(self):
         self.before_run()
         # 切换御魂
-        if self.config.experience_youkai.switch_soul.enable:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul(self.config.experience_youkai.switch_soul.switch_group_team)
-
-        if self.config.experience_youkai.switch_soul.enable_switch_by_name:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul_by_name(self.config.experience_youkai.switch_soul.group_name,
-                                         self.config.experience_youkai.switch_soul.team_name)
+        self.switch_soul_by_config(self.config.experience_youkai.switch_soul)
 
         # 开启加成
         con = self.config.experience_youkai.experience_youkai

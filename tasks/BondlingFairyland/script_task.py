@@ -175,7 +175,11 @@ class ScriptTask(GeneralBattle, GameUi, GeneralInvite, GeneralRoom, SwitchSoul, 
             def create_bond_team():
                 nonlocal no_plate
                 click_count = 0
+                team_timer = Timer(30).start()
                 while 1:
+                    if team_timer.reached():
+                        logger.warning('BondlingFairyland create_bond_team timeout')
+                        return False
                     self.screenshot()
                     if self.appear(self.I_GI_IN_ROOM):
                         return True
@@ -362,6 +366,9 @@ class ScriptTask(GeneralBattle, GameUi, GeneralInvite, GeneralRoom, SwitchSoul, 
         current_ball_index = idx if idx is not None else 1
         capture_setting_checked = False
         while 1:
+            if datetime.now() - self.start_time >= self.limit_time:
+                logger.info('BondlingFairyland reach limit_time, exit')
+                break
             if not self.in_search_ui(screenshot=True):
                 self.goto_page(page_bondling_fairyland)
                 continue
@@ -560,15 +567,6 @@ class ScriptTask(GeneralBattle, GameUi, GeneralInvite, GeneralRoom, SwitchSoul, 
                         return success
                     return False
 
-    def is_room_dead(self) -> bool:
-        # 如果在探索界面或者是出现在组队界面，那就是可能房间死了
-        sleep(0.5)
-        if self.appear(self.I_MATCHING) or self.appear(self.I_CHECK_EXPLORATION):
-            sleep(0.5)
-            if self.appear(self.I_MATCHING) or self.appear(self.I_CHECK_EXPLORATION):
-                return True
-        return False
-
     def ball_click(self, index: int) -> bool:
         """
         点击球, 进去结契战斗的界面
@@ -589,8 +587,12 @@ class ScriptTask(GeneralBattle, GameUi, GeneralInvite, GeneralRoom, SwitchSoul, 
 
         click_target = get_click_target(index)
         click_count = 0
+        click_timer = Timer(15).start()
         logger.info(f'Click ball index: {index}')
         while 1:
+            if click_timer.reached():
+                logger.warning('BondlingFairyland ball_click timeout')
+                return False
             self.screenshot()
             if self.appear(self.I_BALL_HELP):
                 return True
@@ -701,7 +703,11 @@ class ScriptTask(GeneralBattle, GameUi, GeneralInvite, GeneralRoom, SwitchSoul, 
         单人 挑战， 主要是结契时的挑战
         """
         click_count = 0
+        fire_timer = Timer(30).start()
         while 1:
+            if fire_timer.reached():
+                logger.warning('BondlingFairyland run_alone timeout')
+                return False
             self.screenshot()
             if not self.appear(self.I_BALL_FIRE, threshold=0.7):
                 return True
@@ -786,7 +792,11 @@ class ScriptTask(GeneralBattle, GameUi, GeneralInvite, GeneralRoom, SwitchSoul, 
         :return: 如果五个球满了 就返回False。如果进入战斗不出现点击按钮那就是返回True
         """
         count = 0
+        search_timer = Timer(20).start()
         while 1:
+            if search_timer.reached():
+                logger.warning('BondlingFairyland click_search timeout')
+                return False
             self.screenshot()
             if count >= 3:
                 return False
@@ -810,15 +820,18 @@ class ScriptTask(GeneralBattle, GameUi, GeneralInvite, GeneralRoom, SwitchSoul, 
         gbc.random_click_swipt_enable = False
         return gbc
 
-    def switch_soul(self):
-        def do_switch_soul(ts: str, g: str | int, te: str | int):
-            if ts is None:
-                raise ValueError(f'Invalid switch soul config on {bondling_config.bondling_stone_class.value}')
-            if ts == 'int':
-                self.run_switch_soul((g, te))
-            if ts == 'str':
-                self.run_switch_soul_by_name(g, te)
+    def _apply_switch_soul(self, ts: str | None, g: str | int, te: str | int) -> None:
+        if ts is None:
+            raise ValueError(
+                f'Invalid switch soul config on '
+                f'{self.config.bondling_fairyland.bondling_config.bondling_stone_class.value}'
+            )
+        if ts == 'int':
+            self.run_switch_soul((g, te))
+        elif ts == 'str':
+            self.run_switch_soul_by_name(g, te)
 
+    def switch_soul(self):
         cong = self.config.bondling_fairyland
         if not cong.bondling_switch_soul.enable:
             return
@@ -828,31 +841,23 @@ class ScriptTask(GeneralBattle, GameUi, GeneralInvite, GeneralRoom, SwitchSoul, 
         # 单刷探查配置
         if bondling_config.bondling_mode == BondlingMode.MODE1:
             type_str, (group, team) = bondling_switch_soul.get_switch_by_name('search_switch')
-            do_switch_soul(type_str, group, team)
+            self._apply_switch_soul(type_str, group, team)
             return
         # 刷契灵配置
         type_str, (group, team) = bondling_switch_soul.get_switch_by_enum(bondling_config.bondling_stone_class)
-        do_switch_soul(type_str, group, team)
+        self._apply_switch_soul(type_str, group, team)
         # 启用了刷契灵时开启探查且是单人模式
         if bondling_config.bondling_search_enable and bondling_config.user_status == UserStatus.ALONE:
             type_str, (group, team) = bondling_switch_soul.get_switch_by_name('search_switch')
-            do_switch_soul(type_str, group, team)
+            self._apply_switch_soul(type_str, group, team)
 
     def _switch_soul_to(self, ts, g, te):
-        def _do_switch_soul(ts: str, g: str | int, te: str | int):
-            if ts is None:
-                raise ValueError(f'Invalid switch soul config on {self.config.bondling_fairyland.bondling_config.bondling_stone_class.value}')
-            if ts == 'int':
-                self.run_switch_soul((g, te))
-            if ts == 'str':
-                self.run_switch_soul_by_name(g, te)
-
         if ts is None:
             logger.warning('Switch soul preset not configured, skip')
             return
 
         self.goto_shikigami_records(self.I_GOTO_SHIKIGAMI_COMMON)
-        _do_switch_soul(ts, g, te)
+        self._apply_switch_soul(ts, g, te)
         self.exit_shikigami_records()
 
     def _switch_soul_search(self):

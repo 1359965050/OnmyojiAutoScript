@@ -50,14 +50,7 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, AreaBossAssets):
         self.config.area_boss.general_battle.lock_team_enable = False
         con = self.config.area_boss.boss
 
-        if self.config.area_boss.switch_soul.enable:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul(self.config.area_boss.switch_soul.switch_group_team)
-
-        if self.config.area_boss.switch_soul.enable_switch_by_name:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul_by_name(self.config.area_boss.switch_soul.group_name,
-                                         self.config.area_boss.switch_soul.team_name)
+        self.switch_soul_by_config(self.config.area_boss.switch_soul)
 
         self.goto_page(page_area_boss)
 

@@ -1023,49 +1023,36 @@ class GeneralBattle(GeneralBuff, GeneralBattleAssets):
                 continue
         logger.info("Click preset button")
 
-        tmp = getattr(self, "C_PRESET_GROUP_" + str(preset_group), None)
-        if tmp is None:
-            tmp = self.C_PRESET_GROUP_1
-        color_size = [self.C_PRESET_GROUP_1.roi_back[2], self.C_PRESET_GROUP_1.roi_back[3]]
-        unselected_color = (224.9, 208.3, 187.4)
+        def _select_by_color(rule, color_size, unselected_color) -> bool:
+            timer = Timer(4).start()
+            while True:
+                if timer.reached():
+                    logger.warning(timeout_warning)
+                    return False
+                self.screenshot()
+                color_tmp = get_color(
+                    self.device.image,
+                    (rule.roi_back[0], rule.roi_back[1], rule.roi_back[0] + color_size[0], rule.roi_back[1] + color_size[1]),
+                )
+                if color_similar(color_tmp, unselected_color):
+                    self.click(rule, interval=0.2)
+                    continue
+                return True
+
+        tmp = getattr(self, "C_PRESET_GROUP_" + str(preset_group), None) or self.C_PRESET_GROUP_1
+        group_size = [self.C_PRESET_GROUP_1.roi_back[2], self.C_PRESET_GROUP_1.roi_back[3]]
         logger.info("Select preset group")
-        choose_group_timer = Timer(4).start()
-        while True:
-            if choose_group_timer.reached():
-                logger.warning(timeout_warning)
-                return
-            self.screenshot()
-            color_tmp = get_color(
-                self.device.image,
-                (tmp.roi_back[0], tmp.roi_back[1], tmp.roi_back[0] + color_size[0], tmp.roi_back[1] + color_size[1]),
-            )
-            if color_similar(color_tmp, unselected_color):
-                self.click(tmp, interval=0.2)
-                continue
-            break
+        if not _select_by_color(tmp, group_size, (224.9, 208.3, 187.4)):
+            return
 
         time.sleep(0.5)
         tmp = getattr(self, "C_PRESET_TEAM_" + str(preset_team), None)
         if tmp is None:
             logger.warning(f"Preset team rule C_PRESET_TEAM_{preset_team} not defined, use current team")
             return
-        color_size = [5, 5]
-        unselected_color = (216.8, 185.0, 146.8)
         logger.info("Select preset team")
-        choose_team_timer = Timer(4).start()
-        while True:
-            if choose_team_timer.reached():
-                logger.warning(timeout_warning)
-                return
-            self.screenshot()
-            color_tmp = get_color(
-                self.device.image,
-                (tmp.roi_back[0], tmp.roi_back[1], tmp.roi_back[0] + color_size[0], tmp.roi_back[1] + color_size[1]),
-            )
-            if color_similar(color_tmp, unselected_color):
-                self.click(tmp, interval=0.2)
-                continue
-            break
+        if not _select_by_color(tmp, [5, 5], (216.8, 185.0, 146.8)):
+            return
         self.click(tmp)
         wait_ensure_timer = Timer(3).start()
         preset_clicked = False
@@ -1129,30 +1116,19 @@ class GeneralBattle(GeneralBuff, GeneralBattleAssets):
         Returns:
             None: 直接执行锁定状态切换。
         """
-        if enable:
-            logger.info("Lock team")
-            lock_timer = Timer(15).start()
-            while 1:
-                if lock_timer.reached():
-                    logger.warning("Lock team timeout")
-                    break
-                self.screenshot()
-                if self.appear(lock_image):
-                    break
-                if self.appear_then_click(unlock_image, interval=1):
-                    continue
-        else:
-            logger.info("Unlock team")
-            lock_timer = Timer(15).start()
-            while 1:
-                if lock_timer.reached():
-                    logger.warning("Unlock team timeout")
-                    break
-                self.screenshot()
-                if self.appear(unlock_image):
-                    break
-                if self.appear_then_click(lock_image, interval=1):
-                    continue
+        label = "Lock team" if enable else "Unlock team"
+        target_img, click_img = (lock_image, unlock_image) if enable else (unlock_image, lock_image)
+        logger.info(label)
+        lock_timer = Timer(15).start()
+        while True:
+            if lock_timer.reached():
+                logger.warning(f"{label} timeout")
+                break
+            self.screenshot()
+            if self.appear(target_img):
+                break
+            if self.appear_then_click(click_img, interval=1):
+                continue
 
     def check_and_open_buff(self, buff: Union[BuffClass | list[BuffClass]] = None):
         """
@@ -1191,16 +1167,8 @@ class GeneralBattle(GeneralBuff, GeneralBattleAssets):
             func(is_open)
             time.sleep(0.1)
         logger.info("Open buff success")
-        close_timer = Timer(15).start()
-        while 1:
-            if close_timer.reached():
-                logger.warning("Close buff timeout")
-                break
-            self.screenshot()
-            if not self.appear(self.I_CLOUD):
-                break
-            if self.appear_then_click(self.I_BUFF, interval=1):
-                continue
+        if not self.ui_click_until_smt_disappear(self.I_BUFF, stop=self.I_CLOUD, interval=1, timeout=15):
+            logger.warning("Close buff timeout")
 
     def boss_mark(self, enable: bool = True) -> bool:
         """战斗中为 Boss 添加集火标记（检测到“已标记”或连续点击 3 次后置位防重复）。"""

@@ -43,30 +43,7 @@ class Scales(Buy, MallNavbar):
             if self.appear_then_click(start_click, interval=1):
                 continue
         # 设置购买的数量
-        if number is None:
-            self.appear_then_click(self.I_BUY_PLUS, interval=0.4)
-            time.sleep(0.5)
-            self.appear_then_click(self.I_BUY_PLUS, interval=0.4)
-        else:
-            # 四次截图数字都一样，就可以退出了
-            number_record = []
-            number_timer = Timer(30).start()
-            while 1:
-                if number_timer.reached():
-                    logger.warning('Scales buy set number timeout')
-                    break
-                self.screenshot()
-                current = self.O_BUY_NUMBER.ocr(self.device.image)
-                if current >= number:
-                    break
-                number_record.append(current)
-                if len(number_record) >= 4:
-                    if number_record[0] == number_record[1] == number_record[2] == number_record[3]:
-                        break
-                    number_record.pop(0)
-
-                if self.appear_then_click(self.I_BUY_ADD, interval=0.6):
-                    continue
+        self._set_buy_number(number, add_interval=0.6, ocr_interval=None, warn_msg='Scales buy set number timeout', log_zero=False)
 
     def _scales_buy_more(self, start_click, number: int = None):
         # 重写

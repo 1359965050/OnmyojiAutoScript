@@ -259,12 +259,7 @@ class ScriptTask(OrochiScriptTask, DailyTriflesAssets):
         self.limit_count = 1
         self.limit_time = timedelta(hours=10)
         self.goto_page(page_orochi)
-        if conf.switch_soul_enable:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul(conf.switch_group_team)
-        if conf.enable_switch_by_name:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul_by_name(conf.group_name, conf.team_name)
+        self.switch_soul_by_config(conf)
         self.run_alone()
 
     def run_luck_msg(self):

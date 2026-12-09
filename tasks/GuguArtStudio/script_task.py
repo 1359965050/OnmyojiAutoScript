@@ -71,13 +71,7 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, GuguArtStudioAssets):
 
     def switch_soul(self):
         """切换御魂"""
-        if self.conf.switch_soul_config.enable:
-            self.goto_page(pages.page_shikigami_records)
-            self.run_switch_soul(self.conf.switch_soul_config.switch_group_team)
-        if self.conf.switch_soul_config.enable_switch_by_name:
-            self.goto_page(pages.page_shikigami_records)
-            self.run_switch_soul_by_name(self.conf.switch_soul_config.group_name,
-                                         self.conf.switch_soul_config.team_name)
+        self.switch_soul_by_config(self.conf.switch_soul_config, records_page=pages.page_shikigami_records)
 
     def get_reward(self):
         logger.hr('领取呱呱画室奖励', 3)

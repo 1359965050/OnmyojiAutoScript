@@ -7,7 +7,7 @@ from tasks.GameUi.page_definition import Page
 from tasks.GlobalGame.assets import GlobalGameAssets
 
 # 探索副本入口
-page_exp_entrance = Page(ExplorationAssets.I_E_EXPLORATION_CLICK)
+page_exp_entrance = Page(ExplorationAssets.I_E_EXPLORATION_CLICK, priority=70)
 page_exp_entrance.connect(page_exploration, GlobalGameAssets.I_UI_BACK_YELLOW, key="page_exp_entrance->page_exploration")
 page_exploration.connect(page_exp_entrance, action=lambda task: task.open_expect_level,
                          key="page_exploration->page_exp_entrance")
@@ -19,7 +19,7 @@ page_exp_exit.connect(page_exp_entrance, ExplorationAssets.I_E_EXIT_CONFIRM, key
 
 # 探索副本主界面
 page_exp_main = Page(any_of(ExplorationAssets.I_E_SETTINGS_BUTTON, ExplorationAssets.I_E_AUTO_ROTATE_ON,
-                            ExplorationAssets.I_E_AUTO_ROTATE_OFF))
+                            ExplorationAssets.I_E_AUTO_ROTATE_OFF), priority=70)
 page_exp_main.connect(page_exp_exit, GlobalGameAssets.I_UI_BACK_YELLOW, key="page_exp_main->page_exp_exit")
 page_exp_entrance.connect(page_exp_main, ExplorationAssets.I_E_EXPLORATION_CLICK, key="page_exp_entrance->page_exp_main")
 page_exp_exit.connect(page_exp_main, ExplorationAssets.I_E_EXIT_CANCEL, key="page_exp_exit->page_exp_main")

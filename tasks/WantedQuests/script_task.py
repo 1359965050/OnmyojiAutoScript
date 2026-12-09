@@ -55,12 +55,7 @@ class ScriptTask(WQExplore, SecretScriptTask, WantedQuestsAssets):
             self.unwanted_boss_name_list = re.split(r"[，,]", unwanted_boss_names)
 
         # 自动换御魂
-        if con.switch_soul_config.enable:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul(con.switch_soul_config.switch_group_team)
-        if con.switch_soul_config.enable_switch_by_name:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul_by_name(con.switch_soul_config.group_name, con.switch_soul_config.team_name)
+        self.switch_soul_by_config(con.switch_soul_config)
 
         preSuc = False
         if (self.get_config()).cooperation_only:
@@ -369,7 +364,11 @@ class ScriptTask(WQExplore, SecretScriptTask, WantedQuestsAssets):
                 return 
             # 又臭又长的对话针的是服了这个网易
             click_count = 0
+            chat_timer = Timer(60).start()
             while 1:
+                if chat_timer.reached():
+                    logger.warning('Secret mission chat timeout, aborting')
+                    break
                 self.screenshot()
                 if self.get_current_page() in [page_battle_prepare, page_battle]:
                     self.run_general_battle(self.battle_config, exit_matcher=any_of(self.I_UI_BACK_RED, self.I_WQSE_SPECIAL_FIRE))

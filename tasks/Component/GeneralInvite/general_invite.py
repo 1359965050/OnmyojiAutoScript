@@ -255,6 +255,16 @@ class GeneralInvite(BaseTask, GeneralInviteAssets):
                 return True
         return False
 
+    def is_room_dead(self) -> bool:
+        """如果在探索界面或者组队界面，说明组队房间可能已解散失效。"""
+        check_exploration = getattr(self, 'I_CHECK_EXPLORATION', GameUiAssets.I_CHECK_EXPLORATION)
+        sleep(0.5)
+        if self.appear(self.I_MATCHING) or self.appear(check_exploration):
+            sleep(0.5)
+            if self.appear(self.I_MATCHING) or self.appear(check_exploration):
+                return True
+        return False
+
     def exit_room(self) -> bool:
         """
         退出房间

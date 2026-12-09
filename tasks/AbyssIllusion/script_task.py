@@ -86,20 +86,7 @@ class ScriptTask(GeneralBattle, RightActivity, SwitchSoul, AbyssIllusionAssets):
 
         未启用换御魂时不做任何导航，从而保留断点续跑现场（停留在活动总览/伊吹之擂）。
         """
-        switched = False
-        if switch_soul_config.enable:
-            self.get_current_page()
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul(switch_soul_config.switch_group_team)
-            switched = True
-        if switch_soul_config.enable_switch_by_name:
-            self.get_current_page()
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul_by_name(
-                switch_soul_config.group_name,
-                switch_soul_config.team_name
-            )
-            switched = True
+        switched = self.switch_soul_by_config(switch_soul_config, refresh_current_page=True)
         if switched:
             self.get_current_page()
             self.goto_page(page_main)

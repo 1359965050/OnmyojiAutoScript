@@ -92,6 +92,49 @@ class Buy(BaseTask, BuyAssets):
 
         return True
 
+    def _set_buy_number(
+        self,
+        number: int | None,
+        *,
+        add_interval: float = 0.8,
+        ocr_interval: float | None = 0.8,
+        warn_msg: str = 'Buy_more set quantity timeout',
+        log_zero: bool = True,
+    ) -> None:
+        """设置批量购买弹窗的数量：None 表示拉满，否则点击加号直至达到目标数量或 OCR 连续 4 次稳定。"""
+        if number is None:
+            self.appear_then_click(self.I_BUY_PLUS, interval=0.4)
+            time.sleep(0.5)
+            self.appear_then_click(self.I_BUY_PLUS, interval=0.4)
+            return
+
+        number_record = []
+        ocr_timer = Timer(ocr_interval).start() if ocr_interval else None
+        add_timer = Timer(30).start()
+        while True:
+            if add_timer.reached():
+                logger.warning(warn_msg)
+                break
+            self.screenshot()
+
+            if self.appear_then_click(self.I_BUY_ADD, interval=add_interval):
+                continue
+
+            if ocr_timer is not None:
+                if not ocr_timer.reached():
+                    continue
+                ocr_timer.reset()
+            current = self.O_BUY_NUMBER.ocr(self.device.image)
+            if current >= number:
+                break
+            if log_zero and current == 0:
+                logger.warning(f'OCR current number failed {current}')
+            number_record.append(current)
+            if len(number_record) >= 4:
+                if number_record[0] == number_record[1] == number_record[2] == number_record[3]:
+                    break
+                number_record.pop(0)
+
     def buy_more(self, start_click: Union[RuleImage, RuleOcr, RuleClick],
                  number: int = None):
         """
@@ -128,38 +171,7 @@ class Buy(BaseTask, BuyAssets):
                     try_click_count += 1
                     continue
         # 设置购买的数量
-        if number is None:
-            self.appear_then_click(self.I_BUY_PLUS, interval=0.4)
-            time.sleep(0.5)
-            self.appear_then_click(self.I_BUY_PLUS, interval=0.4)
-        else:
-            # 四次截图数字都一样，就可以退出了
-            number_record = []
-            ocr_timer = Timer(0.8)
-            ocr_timer.start()
-            add_timer = Timer(30).start()
-            while 1:
-                if add_timer.reached():
-                    logger.warning('Buy_more set quantity timeout')
-                    break
-                self.screenshot()
-
-                if self.appear_then_click(self.I_BUY_ADD, interval=0.8):
-                    continue
-
-                if not ocr_timer.reached():
-                    continue
-                ocr_timer.reset()
-                current = self.O_BUY_NUMBER.ocr(self.device.image)
-                if current >= number:
-                    break
-                if current == 0:
-                    logger.warning(f'OCR current number failed {current}')
-                number_record.append(current)
-                if len(number_record) >= 4:
-                    if number_record[0] == number_record[1] == number_record[2] == number_record[3]:
-                        break
-                    number_record.pop(0)
+        self._set_buy_number(number, add_interval=0.8, ocr_interval=0.8, warn_msg='Buy_more set quantity timeout', log_zero=True)
 
         buy_more_mx_click = 5
         confirm_timer = Timer(20).start()

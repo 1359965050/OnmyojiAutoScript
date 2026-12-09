@@ -97,14 +97,7 @@ class ScriptTask(RightActivity, GeneralBattle, SwitchSoul, Star56):
 
     def run(self):
         logger.hr('超鬼王活动')
-        switch_cfg = self.config.meta_demon.switch_soul
-        if switch_cfg.enable:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul(switch_cfg.switch_group_team)
-
-        if switch_cfg.enable_switch_by_name:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul_by_name(switch_cfg.group_name, switch_cfg.team_name)
+        self.switch_soul_by_config(self.config.meta_demon.switch_soul)
 
         self.enter(self.I_RIGHT_ENTER)
         enter_timer = Timer(30).start()

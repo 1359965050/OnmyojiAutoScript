@@ -277,32 +277,47 @@ class ChessEconomyMixin:
         logger.debug('Chess shop is closed, click market to open it')
         # C_MARKET 是跨回合反复使用的合法开关；每次新状态转换单独计数。
         self.device.click_record_remove(self.I_MARKET)
-        deadline = time.monotonic() + self.SHOP_OPEN_TIMEOUT
+        return self._toggle_market_until(
+            timeout=self.SHOP_OPEN_TIMEOUT,
+            allow_fn=lambda: (
+                True
+                if self._is_purchase_allowed()
+                else logger.debug('Stop opening Chess shop: Hyakki mode detected') or False
+            ),
+            done_fn=self._shop_open_confirm_marker_visible,
+            assumed_open=True,
+            success_msg='Chess shop opened successfully, attempts={attempts}',
+            timeout_msg='Chess shop failed to open before timeout',
+        )
+
+    def _toggle_market_until(
+        self,
+        *,
+        timeout: float,
+        allow_fn,
+        done_fn,
+        assumed_open: bool,
+        success_msg: str,
+        timeout_msg: str,
+    ) -> bool:
+        deadline = time.monotonic() + timeout
         attempts = 0
         while time.monotonic() < deadline:
-            if not self._is_purchase_allowed():
-                logger.debug('Stop opening Chess shop: Hyakki mode detected')
+            if not allow_fn():
                 return False
             attempts += 1
             self.click(self.I_MARKET)
-            attempt_deadline = min(
-                deadline,
-                time.monotonic() + 2 * self.SLOW_POLL_INTERVAL,
-            )
+            attempt_deadline = min(deadline, time.monotonic() + 2 * self.SLOW_POLL_INTERVAL)
             while time.monotonic() < attempt_deadline:
                 time.sleep(self.SCREENSHOT_INTERVAL)
                 self.screenshot()
-                if not self._is_purchase_allowed():
-                    logger.debug('Stop opening Chess shop: Hyakki mode detected')
+                if not allow_fn():
                     return False
-                if self._shop_open_confirm_marker_visible():
-                    logger.debug(
-                        f'Chess shop opened successfully, attempts={attempts}'
-                    )
-                    self._shop_assumed_open = True
+                if done_fn():
+                    logger.debug(success_msg.format(attempts=attempts))
+                    self._shop_assumed_open = assumed_open
                     return True
-
-        logger.warning('Chess shop failed to open before timeout')
+        logger.warning(timeout_msg)
         return False
 
     def _ensure_battle_economy_shop_open(self) -> bool:
@@ -380,35 +395,20 @@ class ChessEconomyMixin:
             logger.debug('Chess battle economy shop closed by one-shot toggle')
             return True
 
-        deadline = time.monotonic() + self.SHOP_CLOSE_TIMEOUT
-        while time.monotonic() < deadline:
-            if self._read_chess_mode() not in allowed_modes:
-                logger.debug(
-                    'Stop closing Chess shop: mode changed outside '
-                    f'{allowed_modes}'
-                )
-                return False
-            self.click(self.I_MARKET)
-            attempt_deadline = min(
-                deadline,
-                time.monotonic() + 2 * self.SLOW_POLL_INTERVAL,
-            )
-            while time.monotonic() < attempt_deadline:
-                time.sleep(self.SCREENSHOT_INTERVAL)
-                self.screenshot()
-                if self._read_chess_mode() not in allowed_modes:
-                    logger.debug(
-                        'Stop closing Chess shop: mode changed outside '
-                        f'{allowed_modes}'
-                    )
-                    return False
-                if not self._is_shop_open():
-                    logger.debug('Chess shop closed successfully')
-                    self._shop_assumed_open = False
-                    return True
+        def _mode_allowed() -> bool:
+            if self._read_chess_mode() in allowed_modes:
+                return True
+            logger.debug(f'Stop closing Chess shop: mode changed outside {allowed_modes}')
+            return False
 
-        logger.warning('Chess shop failed to close before timeout')
-        return False
+        return self._toggle_market_until(
+            timeout=self.SHOP_CLOSE_TIMEOUT,
+            allow_fn=_mode_allowed,
+            done_fn=lambda: not self._is_shop_open(),
+            assumed_open=False,
+            success_msg='Chess shop closed successfully',
+            timeout_msg='Chess shop failed to close before timeout',
+        )
 
     def _clear_economy_click_history(self) -> None:
         """豁免合法的经验/刷新循环，保留其他按钮的全局防重复点击保护。"""
@@ -730,20 +730,17 @@ class ChessEconomyMixin:
         emergency_cleanup_done = False
         lineup_sale_done = False
 
-        while current_match is not None and time.monotonic() < deadline:
+        def _can_continue_buy(insufficient_prefix: str) -> bool:
             if not self._is_purchase_allowed():
-                logger.debug(
-                    f'Stop buying {matched_name}: Hyakki mode detected'
-                )
+                logger.debug(f'Stop buying {matched_name}: Hyakki mode detected')
                 return False
-            if not self._can_afford_shop_shikigami(
-                slot_index,
-                known_price=known_price,
-            ):
-                logger.debug(
-                    f'Skip buying {matched_name}: insufficient gold for '
-                    f'shop slot {slot_index}'
-                )
+            if not self._can_afford_shop_shikigami(slot_index, known_price=known_price):
+                logger.debug(f'{insufficient_prefix} {matched_name}: insufficient gold for shop slot {slot_index}')
+                return False
+            return True
+
+        while current_match is not None and time.monotonic() < deadline:
+            if not _can_continue_buy('Skip buying'):
                 return False
             attempts += 1
             logger.info(
@@ -762,19 +759,7 @@ class ChessEconomyMixin:
                 expected_name=matched_name,
             )
             if current_match is not None:
-                if not self._is_purchase_allowed():
-                    logger.debug(
-                        f'Stop buying {matched_name}: Hyakki mode detected'
-                    )
-                    return False
-                if not self._can_afford_shop_shikigami(
-                    slot_index,
-                    known_price=known_price,
-                ):
-                    logger.debug(
-                        f'Stop retrying {matched_name}: insufficient gold '
-                        f'for shop slot {slot_index}'
-                    )
+                if not _can_continue_buy('Stop retrying'):
                     return False
                 logger.debug(
                     f'Chess shop slot {slot_index} still matches '

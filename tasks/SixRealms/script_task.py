@@ -55,12 +55,7 @@ class ScriptTask(GameUi, SwitchSoul):
         """切换当前六道御魂"""
         if self.switched_soul:
             return
-        if switch_soul_config.enable:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul(switch_soul_config.switch_group_team)
-        if switch_soul_config.enable_switch_by_name:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul_by_name(switch_soul_config.group_name, switch_soul_config.team_name)
+        self.switch_soul_by_config(switch_soul_config)
         self.switched_soul = True
 
 

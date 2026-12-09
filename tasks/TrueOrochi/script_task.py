@@ -49,15 +49,7 @@ class ScriptTask(OrochiScriptTask, TrueOrochiAssets):
             raise TaskEnd('TrueOrochi')
         # 如果有真蛇，那么就开始战斗
         logger.hr('真八岐大蛇战斗')
-        # 御魂切换方式一
-        if self.config.true_orochi.switch_soul.enable:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul(self.config.true_orochi.switch_soul.switch_group_team)
-        # 御魂切换方式二
-        if self.config.true_orochi.switch_soul.enable_switch_by_name:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul_by_name(self.config.true_orochi.switch_soul.group_name,
-                                         self.config.true_orochi.switch_soul.team_name)
+        self.switch_soul_by_config(self.config.true_orochi.switch_soul)
         self.goto_page(page_orochi)
         enter_timer = Timer(20).start()
         while 1:

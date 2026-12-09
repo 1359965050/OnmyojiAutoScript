@@ -85,12 +85,7 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralBuff, GeneralRoom, GameUi,
                 f'EvoZone {con.evo_zone_config.user_status.value} already in team room or battle, skip goto page_main'
             )
         else:
-            if con.switch_soul_config.enable:
-                self.goto_page(page_shikigami_records)
-                self.run_switch_soul(con.switch_soul_config.switch_group_team)
-            if con.switch_soul_config.enable_switch_by_name:
-                self.goto_page(page_shikigami_records)
-                self.run_switch_soul_by_name(con.switch_soul_config.group_name, con.switch_soul_config.team_name)
+            self.switch_soul_by_config(con.switch_soul_config)
 
             self.goto_page(page_main)
             if config.evo_zone_config.soul_buff_enable:
@@ -146,17 +141,6 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralBuff, GeneralRoom, GameUi,
                 return True
             if self.appear_then_click(kirintype, interval=1):
                 continue
-        return False
-
-    def check_layer(self, layer: str) -> bool:
-        """
-        检查挑战的层数, 并选中挑战的层
-        :return:
-        """
-        pos = self.list_find(self.L_LAYER_LIST, layer)
-        if pos:
-            self.device.click(x=pos[0], y=pos[1])
-            return True
         return False
 
     def run_leader(self):

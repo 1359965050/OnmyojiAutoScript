@@ -240,10 +240,6 @@ class GameUi(ChessBattleNavigationMixin, BaseTask, GameUiAssets):
             skip_first_screenshot=True,
         )
         if page is not None:
-            if page.name in {"page_battle", "page_reward"}:
-                logger.debug(f"[UI] {page.name}")
-            else:
-                logger.attr("UI", page.name)
             return page
 
         logger.warning(f"Page detect miss[{context}]: scoped={sorted_categories}")
@@ -528,6 +524,20 @@ class GameUi(ChessBattleNavigationMixin, BaseTask, GameUiAssets):
                 return True
         return False
 
+    def _handle_transition_failure(self, transition: Transition, destination: Page, message_prefix: str) -> bool:
+        source = transition.source
+        self._run_hooks(source.on_leave_failure)
+        self._run_hooks(transition.on_leave_failure)
+        self._run_hooks(destination.on_enter_failure)
+        self._run_hooks(transition.on_enter_failure)
+        penalty = self.navigator.add_penalty(transition)
+        logger.warning(f"{message_prefix}: {transition.key}, penalty={penalty:.1f}")
+        self.navigator.current_page = self._detect_current_page_with_fallback(
+            skip_first_screenshot=False,
+            categories=self._navigation_detect_categories(destination),
+        )
+        return False
+
     def _execute_transition(self, transition: Transition) -> bool:
         """执行一条导航边。
 
@@ -551,17 +561,9 @@ class GameUi(ChessBattleNavigationMixin, BaseTask, GameUiAssets):
                 break
 
         if not action_done:
-            self._run_hooks(source.on_leave_failure)
-            self._run_hooks(transition.on_leave_failure)
-            self._run_hooks(destination.on_enter_failure)
-            self._run_hooks(transition.on_enter_failure)
-            penalty = self.navigator.add_penalty(transition)
-            logger.warning(f"Transition failed before leaving {source}: {transition.key}, penalty={penalty:.1f}")
-            self.navigator.current_page = self._detect_current_page_with_fallback(
-                skip_first_screenshot=False,
-                categories=self._navigation_detect_categories(destination),
+            return self._handle_transition_failure(
+                transition, destination, f"Transition failed before leaving {source}"
             )
-            return False
 
         if self._wait_for_destination(destination):
             self._run_hooks(source.on_leave_success)
@@ -572,17 +574,9 @@ class GameUi(ChessBattleNavigationMixin, BaseTask, GameUiAssets):
             logger.info(f"Page arrived {destination}")
             return True
 
-        self._run_hooks(source.on_leave_failure)
-        self._run_hooks(transition.on_leave_failure)
-        self._run_hooks(destination.on_enter_failure)
-        self._run_hooks(transition.on_enter_failure)
-        penalty = self.navigator.add_penalty(transition)
-        logger.warning(f"Transition cannot reach {destination}: {transition.key}, penalty={penalty:.1f}")
-        self.navigator.current_page = self._detect_current_page_with_fallback(
-            skip_first_screenshot=False,
-            categories=self._navigation_detect_categories(destination),
+        return self._handle_transition_failure(
+            transition, destination, f"Transition cannot reach {destination}"
         )
-        return False
 
     def _collect_page_check_results(self, destination: Page) -> list[str]:
         """收集当前截图下所有命中的页面名称。

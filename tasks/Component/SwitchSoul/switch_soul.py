@@ -53,6 +53,34 @@ class SwitchSoul(BaseTask, SwitchSoulAssets):
         self.click_preset()
         self.switch_souls(target)
 
+    def switch_soul_by_config(
+        self,
+        switch_cfg,
+        *,
+        goto_records: bool = True,
+        records_page=None,
+        refresh_current_page: bool = False,
+    ) -> bool:
+        """按配置自动跳转式神录并执行编号/名称御魂切换，返回是否实际触发了切换。"""
+        if switch_cfg is None:
+            return False
+        enable = bool(getattr(switch_cfg, 'enable', getattr(switch_cfg, 'switch_soul_enable', False)))
+        enable_by_name = bool(getattr(switch_cfg, 'enable_switch_by_name', False))
+        if not enable and not enable_by_name:
+            return False
+        if goto_records:
+            if refresh_current_page and hasattr(self, 'get_current_page'):
+                self.get_current_page()
+            if records_page is None:
+                from tasks.GameUi.page import page_shikigami_records
+                records_page = page_shikigami_records
+            self.goto_page(records_page)
+        if enable:
+            self.run_switch_soul(switch_cfg.switch_group_team)
+        if enable_by_name:
+            self.run_switch_soul_by_name(switch_cfg.group_name, switch_cfg.team_name)
+        return True
+
     def click_preset(self) -> None:
         """
         点击预设

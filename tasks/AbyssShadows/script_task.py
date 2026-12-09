@@ -44,10 +44,8 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, AbyssShadowsAssets):
         self.cur_preset = None
         # 当前御魂预设缓存
         self.cur_soul_preset = None
-        # 精英预设切换状态标志
-        self.elite_preset_switched = False
-        # 副将预设切换状态标志
-        self.general_preset_switched = False
+        # 已完成首次预设切换的非首领敌人类型集合
+        self.switched_preset_types: set[EnemyType] = set()
         # process list
         self.ps_list: CodeList = CodeList('')
         # 已完成 列表
@@ -171,6 +169,22 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, AbyssShadowsAssets):
         self.config.save()
         logger.info("Clear saved params done")
 
+    def _close_battle_report_popups(self) -> bool:
+        """关闭狭间地图或敌人战报弹窗；若有关闭动作返回 True。"""
+        for exit_rule in (self.I_ABYSS_MAP_EXIT, self.I_ABYSS_ENEMY_INFO_EXIT):
+            if self.appear(exit_rule):
+                self.click(exit_rule, interval=2)
+                return True
+        return False
+
+    def _get_preset_by_enemy_type(self, enemy_type: EnemyType) -> str | None:
+        pm = self.config.model.abyss_shadows.process_manage
+        return {
+            EnemyType.BOSS: pm.preset_boss,
+            EnemyType.GENERAL: pm.preset_general,
+            EnemyType.ELITE: pm.preset_elite,
+        }.get(enemy_type)
+
     def check_current_area(self) -> AreaType:
         """ 获取当前区域
         :return AreaType
@@ -183,11 +197,7 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, AbyssShadowsAssets):
                 return None
             self.screenshot()
             # 关闭战报界面
-            if self.appear(self.I_ABYSS_MAP_EXIT):
-                self.click(self.I_ABYSS_MAP_EXIT, interval=2)
-                continue
-            if self.appear(self.I_ABYSS_ENEMY_INFO_EXIT):
-                self.click(self.I_ABYSS_ENEMY_INFO_EXIT, interval=2)
+            if self._close_battle_report_popups():
                 continue
             if not self.appear(self.I_ABYSS_NAVIGATION):
                 # 确定不在战报界面后依旧没有在某一区域，则返回None
@@ -219,13 +229,7 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, AbyssShadowsAssets):
 
             if self.appear(self.I_ABYSS_NAVIGATION) or self.appear(self.I_CHANGE_AREA):
                 break
-            #
-            if self.appear(self.I_ABYSS_MAP_EXIT):
-                self.click(self.I_ABYSS_MAP_EXIT, interval=2)
-                continue
-            #
-            if self.appear(self.I_ABYSS_ENEMY_INFO_EXIT):
-                self.click(self.I_ABYSS_ENEMY_INFO_EXIT, interval=2)
+            if self._close_battle_report_popups():
                 continue
 
         # 判断当前区域是否正确
@@ -585,45 +589,23 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, AbyssShadowsAssets):
     def run_battle(self, item_code: Code):
         success = False
         enemy_type = item_code.get_enemy_type()
-
-        # 判断是否需要更换预设
-        def get_preset(_enemy_type: EnemyType):
-            match _enemy_type:
-                case EnemyType.BOSS:
-                    return self.config.model.abyss_shadows.process_manage.preset_boss
-                case EnemyType.GENERAL:
-                    return self.config.model.abyss_shadows.process_manage.preset_general
-                case EnemyType.ELITE:
-                    return self.config.model.abyss_shadows.process_manage.preset_elite
-
-        preset = get_preset(enemy_type)
+        preset = self._get_preset_by_enemy_type(enemy_type)
 
         if self.config.model.abyss_shadows.process_manage.enable_switch_preset_in_as:
-            # 首领：每一次都需要更换预设队伍
+            # 首领每次强制切换，精英/副将仅首次切换
             if enemy_type == EnemyType.BOSS:
                 logger.info(f"敌人类型 {enemy_type.name} -- [强制] 切换阵容预设到 {preset}")
                 self.switch_preset_team_with_str(preset)
                 self.cur_preset = preset
-                
-            # 精英：只需要切换一次预设队伍
-            elif enemy_type == EnemyType.ELITE:
-                if not self.elite_preset_switched:
-                    logger.info(f"敌人类型 {enemy_type.name} -- 首次切换精英阵容预设到 {preset}")
+            elif enemy_type in (EnemyType.ELITE, EnemyType.GENERAL):
+                role_label = "精英" if enemy_type == EnemyType.ELITE else "副将"
+                if enemy_type not in self.switched_preset_types:
+                    logger.info(f"敌人类型 {enemy_type.name} -- 首次切换{role_label}阵容预设到 {preset}")
                     self.switch_preset_team_with_str(preset)
                     self.cur_preset = preset
-                    self.elite_preset_switched = True
+                    self.switched_preset_types.add(enemy_type)
                 else:
-                    logger.info(f"敌人类型 {enemy_type.name} -- 精英预设队伍已激活，跳过切换预设队伍")
-                    
-            # 副将：只需要切换一次预设队伍
-            elif enemy_type == EnemyType.GENERAL:
-                if not self.general_preset_switched:
-                    logger.info(f"敌人类型 {enemy_type.name} -- 首次切换副将阵容预设到 {preset}")
-                    self.switch_preset_team_with_str(preset)
-                    self.cur_preset = preset
-                    self.general_preset_switched = True
-                else:
-                    logger.info(f"敌人类型 {enemy_type.name} -- 副将预设队伍已激活，跳过切换预设队伍")
+                    logger.info(f"敌人类型 {enemy_type.name} -- {role_label}预设队伍已激活，跳过切换预设队伍")
 
         # 点击准备
         _timer_battle = Timer(180)
@@ -710,6 +692,9 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, AbyssShadowsAssets):
                 if self.click(self.I_EXIT_ENSURE, interval=1):
                     self.wait_until_appear(self.I_ABYSS_NAVIGATION, wait_time=1)
                 continue
+            if hasattr(self, "O_EXIT_ENSURE") and self.ocr_appear_click(self.O_EXIT_ENSURE, interval=1):
+                self.wait_until_appear(self.I_ABYSS_NAVIGATION, wait_time=1)
+                continue
             if self.appear(self.I_ABYSS_NAVIGATION):
                 break
             if self.appear(self.I_WIN):
@@ -747,14 +732,7 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, AbyssShadowsAssets):
             logger.info(f"当前在狭间活动页面，区域: {current_area.name}")
 
         # 根据敌人类型获取对应的御魂预设
-        preset_str = None
-        match enemy_type:
-            case EnemyType.BOSS:
-                preset_str = self.config.model.abyss_shadows.process_manage.preset_boss
-            case EnemyType.GENERAL:
-                preset_str = self.config.model.abyss_shadows.process_manage.preset_general
-            case EnemyType.ELITE:
-                preset_str = self.config.model.abyss_shadows.process_manage.preset_elite
+        preset_str = self._get_preset_by_enemy_type(enemy_type)
 
         if not preset_str:
             logger.warning("未配置御魂预设")
@@ -836,21 +814,16 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, AbyssShadowsAssets):
         #
         res_img = self.device.image
 
-        match area_type:
-            case AreaType.DRAGON:
-                ocr_res = self.O_DRAGON_DONE.ocr(res_img)
-                return ocr_res.find('封印') != -1
-            case AreaType.FOX:
-                ocr_res = self.O_FOX_DONE.ocr(res_img)
-                return ocr_res.find('封印') != -1
-            case AreaType.LEOPARD:
-                ocr_res = self.O_LEOPARD_DONE.ocr(res_img)
-                return ocr_res.find('封印') != -1
-            case AreaType.PEACOCK:
-                ocr_res = self.O_PEACOCK_DONE.ocr(res_img)
-                return ocr_res.find('封印') != -1
-
-        return False
+        done_ocr_map = {
+            AreaType.DRAGON: self.O_DRAGON_DONE,
+            AreaType.FOX: self.O_FOX_DONE,
+            AreaType.LEOPARD: self.O_LEOPARD_DONE,
+            AreaType.PEACOCK: self.O_PEACOCK_DONE,
+        }
+        rule = done_ocr_map.get(area_type)
+        if rule is None:
+            return False
+        return rule.ocr(res_img).find('封印') != -1
 
     def move_a_little(self):
         radius = 150

@@ -228,12 +228,7 @@ class ScriptTask(GeneralBattle, GameUi, HeroTestAssets, SwitchSoul):
 
     def check_and_switch_soul(self):
         """检查并切换御魂"""
-        if self.conf.switch_soul_config.enable:
-            self.goto_page(pages.page_shikigami_records)
-            self.run_switch_soul(self.conf.switch_soul_config.switch_group_team)
-        if self.conf.switch_soul_config.enable_switch_by_name:
-            self.goto_page(pages.page_shikigami_records)
-            self.run_switch_soul_by_name(self.conf.switch_soul_config.group_name, self.conf.switch_soul_config.team_name)
+        self.switch_soul_by_config(self.conf.switch_soul_config, records_page=pages.page_shikigami_records)
 
     def open_exp_buff(self):
         """启用经验加成"""

@@ -35,12 +35,7 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, SougenbiAssets):
                 self.exp_100(True)
             self.close_buff()
 
-        if con.switch_soul_config.enable:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul(con.switch_soul_config.switch_group_team)
-        if con.switch_soul_config.enable_switch_by_name:
-            self.goto_page(page_shikigami_records)
-            self.run_switch_soul_by_name(con.switch_soul_config.group_name, con.switch_soul_config.team_name)
+        self.switch_soul_by_config(con.switch_soul_config)
 
         self.goto_page(page_soul_zones)
         enter_timer = Timer(15).start()
