@@ -1437,6 +1437,10 @@ Frida Server 会自动推送到模拟器并启动，无需手动操作。</trans
             <translation>狩猎战</translation>
         </message>
         <message>
+            <source>Netherworld</source>
+            <translation>阴界之门</translation>
+        </message>
+        <message>
             <source>AbyssShadows</source>
             <translation>狭间暗域</translation>
         </message>
@@ -1711,6 +1715,10 @@ Frida Server 会自动推送到模拟器并启动，无需手动操作。</trans
         <message>
             <source>hunt</source>
             <translation>狩猎战</translation>
+        </message>
+        <message>
+            <source>netherworld</source>
+            <translation>阴界之门</translation>
         </message>
         <message>
             <source>abyss_shadows</source>
@@ -3745,24 +3753,19 @@ Refresh：直接刷新，如果刷新操作进入CD，将标记为失败并退�
     <context>
         <name>_cn_hunt_config</name>
         <message>
-            <source>hunt_time</source>
-            <translation>狩猎战时间</translation>
-        </message>
-        <message>
-            <source>kirin_time</source>
-            <translation>麒麟时间</translation>
-        </message>
-        <message>
-            <source>netherworld_time</source>
-            <translation>阴界之门时间</translation>
-        </message>
-        <message>
             <source>hunt_config</source>
             <translation>狩猎战</translation>
         </message>
         <message>
             <source>kirin_group_team</source>
             <translation>麒麟御魂切换</translation>
+        </message>
+    </context>
+    <context>
+        <name>_cn_netherworld_config</name>
+        <message>
+            <source>netherworld_config</source>
+            <translation>阴界之门</translation>
         </message>
         <message>
             <source>netherworld_group_team</source>
@@ -4093,12 +4096,20 @@ Refresh：直接刷新，如果刷新操作进入CD，将标记为失败并退�
             <translation>活动界面是否需要经过中转地图（如周年庆地图等）。关闭则直接从主界面进入爬塔。</translation>
         </message>
         <message>
+            <source>explore_page_name</source>
+            <translation>探索界面名称</translation>
+        </message>
+        <message>
+            <source>explore_page_name_help</source>
+            <translation>活动门票玩法入口文字（如“亘地回响”），用于 OCR 识别并定位当期活动爬塔的活动门票（探索）界面入口。</translation>
+        </message>
+        <message>
             <source>battle_page_name</source>
             <translation>战斗界面名称</translation>
         </message>
         <message>
             <source>battle_page_name_help</source>
-            <translation>活动玩法入口文字（如“亘地回响”），用于 OCR 识别并定位当期活动爬塔的战斗页面入口。</translation>
+            <translation>体力门票玩法入口文字（如“亘地回响”），用于 OCR 识别并定位当期活动爬塔的体力门票（战斗）界面入口。</translation>
         </message>
     </context>
     <context>
@@ -5119,7 +5130,7 @@ Refresh：直接刷新，如果刷新操作进入CD，将标记为失败并退�
         </message>
         <message>
             <source>kirin_battle_config</source>
-            <translation>Hunt</translation>
+            <translation>麒麟战斗配置</translation>
         </message>
         <message>
             <source>leader</source>
@@ -5163,7 +5174,7 @@ Refresh：直接刷新，如果刷新操作进入CD，将标记为失败并退�
         </message>
         <message>
             <source>netherworld_battle_config</source>
-            <translation>Hunt</translation>
+            <translation>阴界之门战斗配置</translation>
         </message>
         <message>
             <source>pass_group_team</source>
