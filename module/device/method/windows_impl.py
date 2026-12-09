@@ -89,33 +89,55 @@ class Window(Handle):
         logger.info("Window init")
         super().__init__(*args, **kwargs)
 
+    def _pick_hwnd(self, *, prefer_control: bool = False, allow_root: bool = False) -> int:
+        if prefer_control:
+            handles = getattr(self, 'control_handle_list', None)
+            if handles:
+                return handles[0]
+        if allow_root:
+            root_num = getattr(getattr(self, 'root_node', None), 'num', 0)
+            if root_num:
+                return root_num
+        return getattr(self, 'screenshot_handle_num', 0)
+
+    def _ensure_valid_hwnd(self, *, prefer_control: bool = False, allow_root: bool = False) -> int:
+        """获取有效窗口句柄，失效时尝试重新初始化一次。"""
+        hwnd = self._pick_hwnd(prefer_control=prefer_control, allow_root=allow_root)
+        if not hwnd or not IsWindow(hwnd):
+            if hasattr(self, 'init_handle'):
+                self.init_handle()
+            hwnd = self._pick_hwnd(prefer_control=prefer_control, allow_root=allow_root)
+        return hwnd if hwnd and IsWindow(hwnd) else 0
+
+    def _get_client_size(self, hwnd: int, dpi_aware: bool = False) -> tuple[int, int]:
+        """读取客户区宽高，失败返回 (0, 0)。"""
+        ctx = dpi_awareness() if dpi_aware else nullcontext()
+        try:
+            with ctx:
+                rect = GetClientRect(hwnd)
+            return rect[2] - rect[0], rect[3] - rect[1]
+        except Exception:
+            return 0, 0
+
     def screenshot_window_background(self):
         """
         后台截屏（强化版：具备 GDI 严格零泄漏保障、最小化防护与句柄动态自愈）
         :return: np.ndarray (RGB)
         """
-        handle = self.screenshot_handle_num
-        # 句柄健康检查与动态自愈
-        if not handle or not IsWindow(handle):
-            logger.warning(f"Screenshot handle {handle} is invalid, re-initializing handle...")
-            if hasattr(self, 'init_handle'):
-                self.init_handle()
-            handle = self.screenshot_handle_num
-            if not handle or not IsWindow(handle):
-                raise ScriptError(f"Cannot capture screen: window handle {handle} is invalid")
+        handle = self._ensure_valid_hwnd()
+        if not handle:
+            raw_handle = getattr(self, 'screenshot_handle_num', 0)
+            logger.warning(f"Screenshot handle {raw_handle} is invalid, re-initializing handle...")
+            raise ScriptError(f"Cannot capture screen: window handle {raw_handle} is invalid")
 
         # 检查是否处于最小化（缩小到任务栏）
         if IsIconic(handle):
             self.ensure_window_restored(handle)
 
         is_windows_client = (self.emulator_family == EmulatorFamily.FAMILY_WINDOWS_CLIENT)
-        if is_windows_client:
-            with dpi_awareness():
-                client_rect = GetClientRect(handle)
-                widthScreen = client_rect[2] - client_rect[0]
-                heightScreen = client_rect[3] - client_rect[1]
-        else:
-            widthScreen, heightScreen = self.screenshot_size
+        widthScreen, heightScreen = (
+            self._get_client_size(handle, dpi_aware=True) if is_windows_client else self.screenshot_size
+        )
 
         # 窗口尺寸异常/最小化检测与保护
         if widthScreen <= 0 or heightScreen <= 0:
@@ -124,13 +146,9 @@ class Window(Handle):
                 self.ensure_window_restored(handle)
             elif hasattr(self, 'init_handle'):
                 self.init_handle()
-            if is_windows_client:
-                with dpi_awareness():
-                    client_rect = GetClientRect(handle)
-                    widthScreen = client_rect[2] - client_rect[0]
-                    heightScreen = client_rect[3] - client_rect[1]
-            else:
-                widthScreen, heightScreen = self.screenshot_size
+            widthScreen, heightScreen = (
+                self._get_client_size(handle, dpi_aware=True) if is_windows_client else self.screenshot_size
+            )
             if widthScreen <= 0 or heightScreen <= 0:
                 # 兜底返回 1280x720 全黑帧，避免 GDI 创建 0 尺寸位图引发致命崩溃
                 return np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -193,15 +211,11 @@ class Window(Handle):
 
     def desktop_client_size_virtual(self, hwnd: int = 0) -> tuple[int, int]:
         """返回桌面客户端客户区在 Windows DPI 虚拟化空间下的尺寸 (width, height)"""
-        h = hwnd or (self.control_handle_list[0] if getattr(self, 'control_handle_list', None) else getattr(self, 'screenshot_handle_num', 0))
+        h = hwnd or self._pick_hwnd(prefer_control=True)
         if not h or not IsWindow(h):
             return (1280, 720)
-        try:
-            rect = GetClientRect(h)
-            w, height = rect[2] - rect[0], rect[3] - rect[1]
-            return (w, height) if w > 0 and height > 0 else (1280, 720)
-        except Exception:
-            return (1280, 720)
+        w, height = self._get_client_size(h)
+        return (w, height) if w > 0 and height > 0 else (1280, 720)
 
     def desktop_message_coord(self, x: float, y: float, hwnd: int = 0) -> tuple[int, int]:
         """
@@ -222,12 +236,8 @@ class Window(Handle):
         检测桌面客户端客户区物理尺寸，非 1280x720 时用 SetWindowPos 自动校准到目标物理尺寸。
         在 DPI 感知上下文内完成，确保客户区物理像素恰为 1280x720，与模板资产 1:1 对应。
         """
-        hwnd = self.control_handle_list[0] if getattr(self, 'control_handle_list', None) else getattr(self, 'screenshot_handle_num', 0)
-        if not hwnd or not IsWindow(hwnd):
-            if hasattr(self, 'init_handle'):
-                self.init_handle()
-            hwnd = self.control_handle_list[0] if getattr(self, 'control_handle_list', None) else getattr(self, 'screenshot_handle_num', 0)
-        if not hwnd or not IsWindow(hwnd):
+        hwnd = self._ensure_valid_hwnd(prefer_control=True)
+        if not hwnd:
             return False
 
         with dpi_awareness():
@@ -298,7 +308,7 @@ class Window(Handle):
             logger.info(f"Desktop client calibrated size: {cw}x{ch} (target physical {width}x{height})")
             return (cw == width and ch == height)
 
-    @cached_property
+    @property
     def control_handle_list(self) -> list:
         """
         不同的模拟器需要的子句柄不同
@@ -307,16 +317,25 @@ class Window(Handle):
         夜神模拟器
         :return:
         """
+        if '_control_handle_list' in self.__dict__:
+            return self._control_handle_list
         result = []
+        root_num = getattr(getattr(self, 'root_node', None), 'num', 0) or getattr(self, 'screenshot_handle_num', 0)
+        if not root_num:
+            return result
         if self.emulator_family == EmulatorFamily.FAMILY_WINDOWS_CLIENT:
-            result.append(self.root_node.num)
+            result.append(root_num)
             return result
         elif self.emulator_family == EmulatorFamily.FAMILY_MUMU:
-            result.append(self.root_node.num)
-            if getattr(self.root_node, 'children', None):
+            result.append(root_num)
+            if getattr(getattr(self, 'root_node', None), 'children', None):
                 result.append(self.root_node.children[0].num)
             return result
         return result
+
+    @control_handle_list.setter
+    def control_handle_list(self, value: list) -> None:
+        self._control_handle_list = value
 
     @cached_property
     def mumu_head_height(self):
@@ -381,12 +400,8 @@ class Window(Handle):
         """
         激活并将游戏主窗口置于桌面最前台（穿透 Windows ASFW 限制）
         """
-        hwnd = getattr(self, 'screenshot_handle_num', 0)
-        if not hwnd or not IsWindow(hwnd):
-            if hasattr(self, 'init_handle'):
-                self.init_handle()
-            hwnd = getattr(self, 'screenshot_handle_num', 0)
-        if not hwnd or not IsWindow(hwnd):
+        hwnd = self._ensure_valid_hwnd()
+        if not hwnd:
             logger.warning("bring_to_front: Window handle is invalid")
             return False
 
@@ -434,12 +449,8 @@ class Window(Handle):
         :param y: 1280x720 资产 Y 坐标
         :param fast: 是否极速点击
         """
-        hwnd = getattr(self, 'screenshot_handle_num', 0)
-        if not hwnd or not IsWindow(hwnd):
-            if hasattr(self, 'init_handle'):
-                self.init_handle()
-            hwnd = getattr(self, 'screenshot_handle_num', 0)
-        if not hwnd or not IsWindow(hwnd):
+        hwnd = self._ensure_valid_hwnd()
+        if not hwnd:
             logger.warning("click_window_foreground: Window handle is invalid")
             return
 
@@ -460,12 +471,8 @@ class Window(Handle):
 
     def _resolve_windows_client_control_hwnd(self) -> int:
         """获取并校验桌面客户端控制窗口句柄，必要时自动恢复最小化状态。"""
-        hwnd = self.control_handle_list[0] if getattr(self, 'control_handle_list', None) else 0
-        if not hwnd or not IsWindow(hwnd):
-            if hasattr(self, 'init_handle'):
-                self.init_handle()
-            hwnd = self.control_handle_list[0] if getattr(self, 'control_handle_list', None) else 0
-        if not hwnd or not IsWindow(hwnd):
+        hwnd = self._ensure_valid_hwnd(prefer_control=True, allow_root=True)
+        if not hwnd:
             return 0
         if IsIconic(hwnd):
             self.ensure_window_restored(hwnd)
@@ -516,8 +523,17 @@ class Window(Handle):
             self.move_desktop_window_message(x, y, hwnd)
             target_x, target_y = self.desktop_message_coord(x, y, hwnd)
 
-            press_time = random.uniform(0.045, 0.120) if not fast else random.uniform(0.020, 0.045)
+            # 让后台窗口消息循环先处理完排队的悬停移动消息，避免在按键按下期间将移动轨迹误识别为拖拽/滑动
+            time.sleep(0.015)
+
+            press_time = random.uniform(0.025, 0.045) if not fast else random.uniform(0.015, 0.030)
             clickPos = MAKELONG(target_x, target_y)
+
+            # 同步确保光标处于点击位置
+            try:
+                SendMessage(hwnd, WM_MOUSEMOVE, 0, clickPos)
+            except Exception:
+                pass
 
             SendMessage(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, clickPos)
             time.sleep(press_time)

@@ -54,6 +54,15 @@
     "description": "用于判断是否出现登录选区的"
   },
   {
+    "itemName": "login_16",
+    "imageName": "login_login_16.png",
+    "roiFront": "169,566,48,52",
+    "roiBack": "140,540,110,110",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "登录选区界面左下角16+适龄提示"
+  },
+  {
     "itemName": "watch_video_cancel",
     "imageName": "login_watch_video_cancel.png",
     "roiFront": "466,396,130,61",
@@ -169,6 +178,15 @@
     "method": "Template matching",
     "threshold": 0.7,
     "description": "PC端右下角CADPA适龄提示"
+  },
+  {
+    "itemName": "login_cadpa_right_16",
+    "imageName": "login_login_cadpa_right_16.png",
+    "roiFront": "1166,584,69,75",
+    "roiBack": "1130,550,140,160",
+    "method": "Template matching",
+    "threshold": 0.75,
+    "description": "PC端右下角16+CADPA适龄提示"
   },
   {
     "itemName": "login_pc_enter_game",

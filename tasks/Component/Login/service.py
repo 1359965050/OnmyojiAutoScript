@@ -25,7 +25,7 @@ def find_desktop_login_popup(target_pid: int | None = None) -> int:
     import sys
     if sys.platform != 'win32':
         return 0
-    from win32gui import EnumWindows, GetClassName, IsWindow
+    from win32gui import EnumWindows, GetClassName, IsWindow, IsWindowVisible
     from win32process import GetWindowThreadProcessId
 
     found_hwnd = 0
@@ -33,7 +33,7 @@ def find_desktop_login_popup(target_pid: int | None = None) -> int:
     def enum_cb(hwnd, param):
         nonlocal found_hwnd
         try:
-            if not IsWindow(hwnd):
+            if not IsWindow(hwnd) or not IsWindowVisible(hwnd):
                 return True
             if GetClassName(hwnd) == 'MPAY_LOGIN':
                 if target_pid:
@@ -48,24 +48,28 @@ def find_desktop_login_popup(target_pid: int | None = None) -> int:
             pass
         return True
 
-    EnumWindows(enum_cb, None)
+    # pywin32 在回调返回 False 中止枚举或遇到受保护系统窗口时会抛 pywintypes.error
+    try:
+        EnumWindows(enum_cb, None)
+    except Exception:
+        pass
     return found_hwnd
 
 
 def confirm_desktop_login_popup(hwnd: int, wait: float = 10.0) -> bool:
     """
-    向 MPay 弹窗注入回车键（VK_RETURN）确认默认的“进入游戏”，并轮询等待弹窗销毁。
+    向 MPay 弹窗注入回车键（VK_RETURN）确认默认的“进入游戏”，并轮询等待弹窗销毁或隐藏。
     DirectUI 弹窗后台鼠标消息无响应，但键盘回车消息可直接触发默认确定按钮。
     """
     import time
     from win32api import SendMessage
     from win32con import WM_KEYDOWN, WM_KEYUP, VK_RETURN
-    from win32gui import IsWindow
+    from win32gui import IsWindow, IsWindowVisible
 
     logger.info(f"Found MPay login popup (hwnd={hwnd}), sending VK_RETURN to enter game...")
     deadline = time.time() + wait
     while time.time() < deadline:
-        if not IsWindow(hwnd):
+        if not IsWindow(hwnd) or not IsWindowVisible(hwnd):
             logger.info("MPay login popup confirmed closed.")
             return True
         try:
@@ -74,7 +78,7 @@ def confirm_desktop_login_popup(hwnd: int, wait: float = 10.0) -> bool:
         except Exception as e:
             logger.debug(f"Send VK_RETURN to MPay popup failed: {e}")
         time.sleep(1.0)
-    return not IsWindow(hwnd)
+    return not IsWindow(hwnd) or not IsWindowVisible(hwnd)
 
 
 class LoginService(
@@ -269,13 +273,29 @@ class LoginService(
 
             # 已进入庭院或登录成功后，不再执行任何登录/进入游戏逻辑
             if not login_success and not self.appear(self.I_CHECK_MAIN):
-                # 检测到登录页面标志后，立即终止登录动画逻辑
-                if (self.appear(self.I_LOGIN_8)
-                        or self.appear(self.I_LOGIN_CADPA_RIGHT)
-                        or skip_click_mx_cnt <= 0):
+                def _enter_game_via_ocr() -> bool:
+                    if not self.ocr_appear_click(self.O_LOGIN_ENTER_GAME, interval=2):
+                        return False
+                    logger.info('Click enter game via OCR')
+                    self.wait_until_appear(self.I_LOGIN_SPECIFIC_SERVE, True, wait_time=3, log_level='info')
+                    return True
+
+                is_login_select_page = (
+                    self.appear(self.I_LOGIN_8)
+                    or self.appear(self.I_LOGIN_16)
+                    or self.appear(self.I_LOGIN_CADPA_RIGHT)
+                    or self.appear(self.I_LOGIN_CADPA_RIGHT_16)
+                )
+                # 检测到适龄提示图标后，立即终止登录动画逻辑
+                if is_login_select_page or skip_click_mx_cnt <= 0:
                     skip_login_animation = False
 
                 if skip_login_animation:
+                    # 若已处于选区界面（例如新版客户端或弹窗刚关闭），直接点进入游戏，避免误触发动画盲点
+                    if _enter_game_via_ocr():
+                        skip_login_animation = False
+                        continue
+
                     if anim_skip_first_wait:
                         logger.info('Wait 2s before checking LOGIN_ANIMATION_SKIP...')
                         time.sleep(2.0)
@@ -295,13 +315,14 @@ class LoginService(
                             skip_click_mx_cnt -= 1
                 else:
                     # 选区界面：优先使用 OCR 点击金色【进入游戏】按钮
-                    if self.ocr_appear_click(self.O_LOGIN_ENTER_GAME, interval=2):
-                        logger.info('Click enter game via OCR')
-                        self.wait_until_appear(self.I_LOGIN_SPECIFIC_SERVE, True, wait_time=3, log_level='info')
+                    if _enter_game_via_ocr():
                         continue
 
-                    # 若在选区界面检测到适龄提示（支持左下角 I_LOGIN_8 与右下角 I_LOGIN_CADPA_RIGHT），点击进入游戏
-                    if self.appear(self.I_LOGIN_8, interval=2.5) or self.appear(self.I_LOGIN_CADPA_RIGHT, interval=2.5):
+                    # 若在选区界面检测到适龄提示（兼容 8+/16+ 与左右位置），点击进入游戏
+                    if (self.appear(self.I_LOGIN_8, interval=2.5)
+                            or self.appear(self.I_LOGIN_16, interval=2.5)
+                            or self.appear(self.I_LOGIN_CADPA_RIGHT, interval=2.5)
+                            or self.appear(self.I_LOGIN_CADPA_RIGHT_16, interval=2.5)):
                         logger.info('Click screen to enter game on server select page')
                         self.device.click(x=636, y=595, control_name='login_enter_game_fallback')
                         continue

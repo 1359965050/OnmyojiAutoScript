@@ -2,38 +2,13 @@ import os
 import typing as t
 from dataclasses import dataclass
 
+from module.device.method.utils import get_serial_pair
 from module.device.platform2.utils import cached_property, iter_folder
 from module.logger import logger
 
 
 def abspath(path):
     return os.path.abspath(path).replace('\\', '/')
-
-
-def get_serial_pair(serial):
-    """
-    Args:
-        serial (str):
-
-    Returns:
-        str, str: `127.0.0.1:5555+{X}` and `emulator-5554+{X}`, 0 <= X <= 32
-    """
-    if serial.startswith('127.0.0.1:'):
-        try:
-            port = int(serial[10:])
-            if 5555 <= port <= 5555 + 32:
-                return f'127.0.0.1:{port}', f'emulator-{port - 1}'
-        except (ValueError, IndexError):
-            logger.debug(f'Invalid serial format: {serial}')
-    if serial.startswith('emulator-'):
-        try:
-            port = int(serial[9:])
-            if 5554 <= port <= 5554 + 32:
-                return f'127.0.0.1:{port + 1}', f'emulator-{port}'
-        except (ValueError, IndexError):
-            logger.debug(f'Invalid serial format: {serial}')
-
-    return None, None
 
 
 def remove_duplicated_path(paths):

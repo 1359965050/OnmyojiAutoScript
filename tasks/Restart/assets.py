@@ -83,6 +83,8 @@ class RestartAssets:
 	I_LOGIN_YELLOW_CLOSE = RuleImage(roi_front=(29,17,46,44), roi_back=(0,0,94,86), threshold=0.8, method="Template matching", file="./tasks/Restart/login/login_login_yellow_close.png")
 	# 用于判断是否出现登录选区的 
 	I_LOGIN_8 = RuleImage(roi_front=(178,572,53,60), roi_back=(1,547,241,105), threshold=0.8, method="Template matching", file="./tasks/Restart/login/login_login_8.png")
+	# 登录选区界面左下角16+适龄提示 
+	I_LOGIN_16 = RuleImage(roi_front=(169,566,48,52), roi_back=(140,540,110,110), threshold=0.8, method="Template matching", file="./tasks/Restart/login/login_login_16.png")
 	# 登录时候不观看CG视频 
 	I_WATCH_VIDEO_CANCEL = RuleImage(roi_front=(466,396,130,61), roi_back=(466,396,130,61), threshold=0.8, method="Template matching", file="./tasks/Restart/login/login_watch_video_cancel.png")
 	# 指定角色进入游戏,默认第一个 
@@ -109,6 +111,8 @@ class RestartAssets:
 	I_CANCEL_BATTLE = RuleImage(roi_front=(471,395,129,55), roi_back=(367,227,545,296), threshold=0.8, method="Template matching", file="./tasks/Restart/login/login_cancel_battle.png")
 	# PC端右下角CADPA适龄提示 
 	I_LOGIN_CADPA_RIGHT = RuleImage(roi_front=(1155,570,90,125), roi_back=(1130,550,140,160), threshold=0.7, method="Template matching", file="./tasks/Restart/login/login_login_cadpa_right.png")
+	# PC端右下角16+CADPA适龄提示 
+	I_LOGIN_CADPA_RIGHT_16 = RuleImage(roi_front=(1166,584,69,75), roi_back=(1130,550,140,160), threshold=0.75, method="Template matching", file="./tasks/Restart/login/login_login_cadpa_right_16.png")
 	# PC端网易通行证登录弹窗进入游戏按钮 
 	I_LOGIN_PC_ENTER_GAME = RuleImage(roi_front=(584,426,112,40), roi_back=(520,390,240,110), threshold=0.65, method="Template matching", file="./tasks/Restart/login/login_login_pc_enter_game.png")
 	# 取消返回百鬼棋局，进入棋局结算流程 

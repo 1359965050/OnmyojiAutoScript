@@ -5,12 +5,13 @@ import subprocess
 from dataclasses import dataclass, field
 
 import psutil
-from adbutils import AdbDevice, AdbClient
+from adbutils import AdbClient
 from filelock import FileLock
 
 from deploy.utils import DataProcessInfo
 from module.base.timer import Timer
 from module.device.handle import Handle
+from module.device.method.utils import AdbDeviceWithStatus
 from module.device.platform2.platform_base import PlatformBase
 from module.device.platform2.emulator_windows import EmulatorInstance, EmulatorManager
 from module.logger import logger
@@ -109,20 +110,6 @@ def get_window_title(hwnd):
 
 def flash_window(hwnd, flash=True):
     ctypes.windll.user32.FlashWindow(hwnd, flash)
-
-
-class AdbDeviceWithStatus(AdbDevice):
-    def __init__(self, client: AdbClient, serial: str, status: str):
-        self.status = status
-        super().__init__(client, serial)
-
-    def __str__(self):
-        return f'AdbDevice({self.serial}, {self.status})'
-
-    __repr__ = __str__
-
-    def __bool__(self):
-        return True
 
 
 @dataclass

@@ -19,7 +19,7 @@ from module.device.method.utils import (
     RETRY_TRIES, remove_shell_warning, retry_sleep,
     handle_adb_error, PackageNotInstalled,
     recv_all, possible_reasons,
-    random_port, get_serial_pair)
+    random_port, get_serial_pair, AdbDeviceWithStatus)
 from module.config.server import set_server
 from module.exception import RequestHumanTakeover, EmulatorNotRunningError
 from module.logger import logger
@@ -72,20 +72,6 @@ def retry(func):
         raise RequestHumanTakeover
 
     return retry_wrapper
-
-
-class AdbDeviceWithStatus(AdbDevice):
-    def __init__(self, client: AdbClient, serial: str, status: str):
-        self.status = status
-        super().__init__(client, serial)
-
-    def __str__(self):
-        return f'AdbDevice({self.serial}, {self.status})'
-
-    __repr__ = __str__
-
-    def __bool__(self):
-        return True
 
 
 class Connection(ConnectionAttr):

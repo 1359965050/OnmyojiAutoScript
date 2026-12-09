@@ -994,3 +994,17 @@ def wait_concurrent_future(future):
     return future.result()
 
 
+def template_is_degenerate(template: np.ndarray, mask: np.ndarray | None = None) -> bool:
+    """
+    判断模板在参与匹配的区域内是否逐通道恒为常量，防止 CCOEFF_NORMED 除零产生假阳性或 NaN。
+    """
+    if template is None or template.size == 0:
+        return True
+    region = template if mask is None else template[mask > 0]
+    if region.size == 0:
+        return True
+    channels = 1 if template.ndim == 2 else template.shape[-1]
+    samples = region.reshape(-1, channels)
+    return all(float(samples[:, channel].std()) == 0.0 for channel in range(channels))
+
+

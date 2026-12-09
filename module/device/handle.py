@@ -184,7 +184,7 @@ class Handle:
             return
 
         # 清除可能缓存的旧属性
-        for prop in ('emulator_family', 'screenshot_handle_num', 'screenshot_size'):
+        for prop in ('emulator_family', 'screenshot_handle_num', 'screenshot_size', '_control_handle_list', 'control_handle_list', 'mumu_head_height'):
             if prop in self.__dict__:
                 del self.__dict__[prop]
 

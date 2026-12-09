@@ -260,6 +260,107 @@ class TestWindowsClientEnhancements(unittest.TestCase):
         with self.assertRaises(GameNotRunningError):
             ui.close_unknown_pages(skip_first_screenshot=True)
 
+    def test_find_and_confirm_desktop_login_popup_handles_enum_windows_abort_error(self):
+        import sys
+        import types
+
+        # 模拟 pywin32 EnumWindows 在回调返回 False 时抛出 (0, 'EnumWindows', 'No error message is available')
+        windows = [
+            (101, 'MPAY_LOGIN', False, 2000),  # 隐藏弹窗应忽略
+            (102, 'MPAY_LOGIN', True, 3000),   # 其他进程弹窗应忽略
+            (103, 'MPAY_LOGIN', True, 2000),   # 匹配且可见的目标弹窗
+        ]
+        win_map = {h: (cls, vis, pid) for h, cls, vis, pid in windows}
+
+        def fake_enum_windows(cb, param):
+            for hwnd, _, _, _ in windows:
+                if cb(hwnd, param) is False:
+                    raise OSError(0, 'EnumWindows', 'No error message is available')
+
+        fake_win32gui = types.SimpleNamespace(
+            EnumWindows=fake_enum_windows,
+            GetClassName=lambda h: win_map[h][0],
+            IsWindow=lambda h: h in win_map,
+            IsWindowVisible=lambda h: win_map[h][1],
+        )
+        fake_win32process = types.SimpleNamespace(
+            GetWindowThreadProcessId=lambda h: (1, win_map[h][2]),
+        )
+        fake_win32api = types.SimpleNamespace(SendMessage=MagicMock())
+        fake_win32con = types.SimpleNamespace(WM_KEYDOWN=0x100, WM_KEYUP=0x101, VK_RETURN=0x0D)
+
+        with patch.dict(sys.modules, {
+            'win32gui': fake_win32gui,
+            'win32process': fake_win32process,
+            'win32api': fake_win32api,
+            'win32con': fake_win32con,
+        }), patch.object(sys, 'platform', 'win32'):
+            self.assertEqual(login_service.find_desktop_login_popup(target_pid=2000), 103)
+
+            # 弹窗被隐藏后 confirm_desktop_login_popup 应直接确认关闭返回 True
+            win_map[103] = ('MPAY_LOGIN', False, 2000)
+            self.assertTrue(login_service.confirm_desktop_login_popup(103, wait=0.2))
+
+    def test_login_select_page_recognizes_16_plus_and_enters_game_immediately(self):
+        from tasks.Restart.assets import RestartAssets
+
+        svc = object.__new__(LoginService)
+        svc.device = SimpleNamespace(
+            emulator_family=EmulatorFamily.FAMILY_WINDOWS_CLIENT,
+            screenshot_handle_num=0,
+            stuck_record_add=MagicMock(),
+            sleep=MagicMock(),
+            get_orientation=MagicMock(),
+            bring_to_front=MagicMock(),
+            click=MagicMock(),
+            image=np.full((720, 1280, 3), 120, dtype=np.uint8),
+        )
+        svc.screenshot = MagicMock()
+        svc.wait_until_appear = MagicMock(return_value=False)
+        svc.click_foreground = MagicMock(return_value=True)
+
+        # 第一轮停在选区界面（出现 I_LOGIN_16 与 O_LOGIN_ENTER_GAME），第二轮进入庭院
+        in_main = {'flag': False}
+
+        def fake_appear(rule, interval=None):
+            if rule is RestartAssets.I_LOGIN_16:
+                return not in_main['flag']
+            if rule is GameUiAssets.I_MAIN_GOTO_SHIKIGAMI_RECORDS:
+                return in_main['flag']
+            return False
+
+        def fake_ocr_click(rule, interval=None):
+            if rule is RestartAssets.O_LOGIN_ENTER_GAME and not in_main['flag']:
+                in_main['flag'] = True
+                return True
+            return False
+
+        svc.appear = MagicMock(side_effect=fake_appear)
+        svc.appear_then_click = MagicMock(return_value=False)
+        svc.ocr_appear_click = MagicMock(side_effect=fake_ocr_click)
+        svc.click = MagicMock(return_value=False)
+
+        with patch.object(login_service, 'find_desktop_login_popup', return_value=0), \
+             patch.object(login_service.Timer, 'reached', autospec=True, side_effect=lambda t: t.limit == 1.5):
+            svc._app_handle_login()
+
+        svc.click_foreground.assert_not_called()
+        svc.ocr_appear_click.assert_any_call(RestartAssets.O_LOGIN_ENTER_GAME, interval=2)
+
+        # 场景2：即使未命中任何适龄提示图标，只要出现 O_LOGIN_ENTER_GAME 也应立即点击进入游戏而不盲点中央
+        in_main['flag'] = False
+        svc.click_foreground.reset_mock()
+        svc.ocr_appear_click.reset_mock()
+        svc.appear = MagicMock(side_effect=lambda rule, interval=None: (
+            in_main['flag'] if rule is GameUiAssets.I_MAIN_GOTO_SHIKIGAMI_RECORDS else False
+        ))
+        with patch.object(login_service, 'find_desktop_login_popup', return_value=0), \
+             patch.object(login_service.Timer, 'reached', autospec=True, side_effect=lambda t: t.limit == 1.5):
+            svc._app_handle_login()
+
+        svc.click_foreground.assert_not_called()
+        svc.ocr_appear_click.assert_any_call(RestartAssets.O_LOGIN_ENTER_GAME, interval=2)
+
 
 if __name__ == '__main__':
     unittest.main()

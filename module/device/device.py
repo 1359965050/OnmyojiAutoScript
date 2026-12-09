@@ -98,6 +98,9 @@ class Device(Platform, Screenshot, Control, AppControl):
                     or find_desktop_login_popup() != 0
                     or RestartAssets.I_LOGIN_PC_ENTER_GAME.match(self.image)
                     or RestartAssets.I_LOGIN_CADPA_RIGHT.match(self.image)
+                    or RestartAssets.I_LOGIN_CADPA_RIGHT_16.match(self.image)
+                    or RestartAssets.I_LOGIN_8.match(self.image)
+                    or RestartAssets.I_LOGIN_16.match(self.image)
                 )
                 if is_at_login:
                     logger.info('Detected login screen on PC client, handling login to enter courtyard first...')

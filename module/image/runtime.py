@@ -16,7 +16,7 @@ import numpy as np
 from numpy import fromfile, uint8
 
 from module.base.utils import is_approx_rectangle
-from module.base.utils.utils import wait_concurrent_future
+from module.base.utils.utils import template_is_degenerate, wait_concurrent_future
 from module.logger import logger
 
 
@@ -716,22 +716,7 @@ class ImageRuntime:
 
     @staticmethod
     def _template_is_degenerate(template: np.ndarray, mask: np.ndarray | None = None) -> bool:
-        """
-        判断模板在参与匹配的区域内是否逐通道恒为常量。
-
-        CCOEFF_NORMED 归一化时分母来自各通道的方差，参与区域内所有通道都完全没有起伏时，
-        分母才是 0，OpenCV 会走特判：无掩码时整张结果矩阵被填成 1.0（恒假阳性，且落点固定
-        在 roi_back 左上角），带掩码时整张变成 0/0 的 nan。两种都让这条规则失去意义，
-        这里提前拦掉，而不是把异常数值当成命中。
-        """
-        if template is None or template.size == 0:
-            return True
-        region = template if mask is None else template[mask > 0]
-        if region.size == 0:
-            return True
-        channels = 1 if template.ndim == 2 else template.shape[-1]
-        samples = region.reshape(-1, channels)
-        return all(float(samples[:, channel].std()) == 0.0 for channel in range(channels))
+        return template_is_degenerate(template, mask)
 
     @staticmethod
     def _sanitize_match_result(result: np.ndarray) -> np.ndarray:

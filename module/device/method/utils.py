@@ -4,7 +4,7 @@ import socket
 import time
 
 import uiautomator2 as u2
-from adbutils import AdbTimeout
+from adbutils import AdbClient, AdbDevice, AdbTimeout
 from adbutils import _AdbStreamConnection
 from lxml import etree
 
@@ -13,6 +13,20 @@ from module.logger import logger
 
 RETRY_TRIES = 5
 RETRY_DELAY = 3
+
+
+class AdbDeviceWithStatus(AdbDevice):
+    def __init__(self, client: AdbClient, serial: str, status: str):
+        self.status = status
+        super().__init__(client, serial)
+
+    def __str__(self):
+        return f'AdbDevice({self.serial}, {self.status})'
+
+    __repr__ = __str__
+
+    def __bool__(self):
+        return True
 
 
 def is_port_using(port_num):
